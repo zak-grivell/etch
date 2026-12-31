@@ -282,7 +282,7 @@ impl AstTransform for TypeResolver {
                             let errors = if compatible(&ValueType::Boolean, &v.meta.ty) {
                                 vec![]
                             } else {
-                                vec![Self::error(&meta, "match guard must be boolean")]
+                                vec![Self::error(&v.meta.span, "condition must be boolean")]
                             };
                             Results::with_errors(Some(Box::new(v)), errors)
                         }),

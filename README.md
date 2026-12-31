@@ -127,6 +127,17 @@ render(component: { input: upper.a, output: upper.b, ground })
 Bare file-level expressions are ordinary evaluated values and do not implicitly
 become the render root.
 
+## Choosing a value
+
+```etch
+let level = (enabled: Bool, high: Number, low: Number) ->
+    if enabled { high } else { low };
+```
+
+Both branches are required. Etch checks both blocks and evaluates only the
+selected one. Its last expression supplies the value. Use `match` for patterns
+or more than two alternatives.
+
 ## Checking, types, and simulation
 
 `check` resolves and type-checks reachable imports without executing assertions,

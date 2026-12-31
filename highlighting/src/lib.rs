@@ -60,7 +60,13 @@ pub fn highlight(source: &str) -> Vec<Highlight> {
             let kind = if matches!(
                 word,
                 "let" | "return" | "match" | "type" | "from" | "import" | "export" | "if"
-            ) {
+            ) || (word == "else"
+                && result
+                    .iter()
+                    .rev()
+                    .find(|token| token.kind != HighlightKind::Comment)
+                    .is_some_and(|token| &source[token.span.clone()] == "}"))
+            {
                 HighlightKind::Keyword
             } else if matches!(word, "true" | "false") {
                 HighlightKind::Boolean
@@ -108,6 +114,18 @@ fn token(span: Range<usize>, kind: HighlightKind) -> Highlight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn else_is_contextual() {
+        let source = "let else = 0; if true { 1 } // branch\n else { else }";
+        let kinds: Vec<_> = highlight(source)
+            .into_iter()
+            .filter(|t| &source[t.span.clone()] == "else")
+            .map(|t| t.kind)
+            .collect();
+        use HighlightKind::*;
+        assert_eq!(kinds, [Identifier, Keyword, Identifier]);
+    }
 
     #[test]
     fn highlights_incomplete_source_without_failing() {
