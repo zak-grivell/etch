@@ -442,19 +442,31 @@ impl Circuit {
             for value in &mut matrix[column][column..=n] {
                 *value /= divisor;
             }
-            let pivot_row = matrix[column].clone();
-            for (row_index, row) in matrix.iter_mut().enumerate() {
-                if row_index == column {
+            // Eliminate below the pivot only. Most circuit nodes couple to
+            // very few neighbors, so exact zeros can skip an entire row.
+            let (upper, below) = matrix.split_at_mut(column + 1);
+            let pivot_row = &upper[column];
+            for row in below {
+                let factor = row[column];
+                if factor == 0.0 {
                     continue;
                 }
-                let factor = row[column];
                 for (value, pivot) in row[column..=n].iter_mut().zip(&pivot_row[column..=n]) {
                     *value -= factor * pivot;
                 }
             }
         }
+        // Each pivot is normalized, so back substitution needs no division.
+        let mut solution = vec![0.0; n];
+        for (i, row) in matrix.iter().enumerate().rev() {
+            let mut voltage = row[n];
+            for (coefficient, known) in row[i + 1..n].iter().zip(&solution[i + 1..]) {
+                voltage -= coefficient * known;
+            }
+            solution[i] = voltage;
+        }
         for (node, index) in unknowns {
-            let value = matrix[index][n];
+            let value = solution[index];
             if !value.is_finite() {
                 return Err(error("non-finite voltage solution"));
             }

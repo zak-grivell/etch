@@ -905,3 +905,32 @@ fn benchmark_resistor_string() {
         eprintln!("{count} resistors: {samples:?}");
     }
 }
+
+#[test]
+fn solves_a_branched_network_with_a_shared_load() {
+    // Both branches feed the same load, so eliminating the junction
+    // introduces a nonzero coupling between previously unrelated rows.
+    let circuit = crate::Circuit::default();
+    let ground = circuit.ground();
+    let junction = circuit.node();
+    let a = circuit.node();
+    let b = circuit.node();
+    {
+        let mut state = circuit.inner.borrow_mut();
+        state.fixed.insert(ground.id, 0.0);
+        state.conductances.extend([
+            (junction.id, ground.id, 1.0),
+            (junction.id, a.id, 1.0),
+            (junction.id, b.id, 2.0),
+            (a.id, ground.id, 1.0),
+            (b.id, ground.id, 1.0),
+        ]);
+        state
+            .currents
+            .extend([(ground.id, a.id, 7.0), (ground.id, b.id, 11.0)]);
+    }
+    circuit.solve_iteration().unwrap();
+    for (node, expected) in [(junction, 5.0), (a, 6.0), (b, 7.0)] {
+        assert!((circuit.voltage(&node).unwrap() - expected).abs() < 1e-10);
+    }
+}
