@@ -8,6 +8,7 @@ use evaluator::{RunError, SourceProvider, Value, evaluate};
 
 #[cfg(test)]
 mod test;
+mod voltages;
 
 #[derive(Parser, Debug)]
 #[command(name = "etch", version, about = "Etch circuit language tools")]
@@ -180,13 +181,7 @@ pub fn execute(cli: Cli) -> Result<Vec<String>, CliError> {
                 "simulated {steps} step(s), time={}",
                 output.circuit.time()
             )];
-            lines.extend(
-                output
-                    .circuit
-                    .node_voltages()
-                    .into_iter()
-                    .map(|(id, voltage)| format!("node {id}: {voltage} V")),
-            );
+            lines.extend(voltages::readings(&output));
             Ok(lines)
         }
         Command::Test { file } => {
