@@ -116,3 +116,78 @@ fn crossing_nets_fall_back_without_partial_wires() {
     assert!(result.is_err());
     assert!(svg.is_empty());
 }
+
+#[test]
+#[ignore = "release benchmark for routing adjacent two-pin nets"]
+fn route_resistor_rows() {
+    use super::{CircuitDesign, Orientation, Placed, draw_orthogonal_net, port_points};
+
+    let mut circuit = CircuitDesign::default();
+    for i in 0..256 {
+        let node = i + i / 16;
+        circuit.components.push(Component {
+            kind: "resistor".into(),
+            ports: BTreeMap::from([("a".into(), node), ("b".into(), node + 1)]),
+            label: None,
+            value: None,
+            section: None,
+            svg: None,
+            kicad: None,
+        });
+    }
+    let placed = circuit
+        .components
+        .iter()
+        .enumerate()
+        .map(|(i, component)| {
+            let center = Point {
+                x: (i % 16) as f64 * 160.,
+                y: (i / 16) as f64 * 120.,
+            };
+            let orientation = Orientation::Horizontal;
+            Placed {
+                component,
+                center,
+                orientation,
+                section: String::new(),
+                ports: port_points(component, center, orientation),
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut expected = String::new();
+    for row in placed.chunks(16) {
+        for pair in row.windows(2) {
+            let a = pair[0].ports.0["b"].1;
+            let b = pair[1].ports.0["a"].1;
+            expected.push_str(&format!(
+                "<path class=\"wire\" d=\"M {} {} H {}\"/>\n",
+                a.x, a.y, b.x
+            ));
+        }
+    }
+    let mut samples = Vec::new();
+    for _ in 0..11 {
+        let mut svg = String::new();
+        let mut occupied = Vec::new();
+        let start = std::time::Instant::now();
+        for row in placed.chunks(16) {
+            for pair in row.windows(2) {
+                let terminals = [pair[0].ports.0["b"].1, pair[1].ports.0["a"].1];
+                let segments = draw_orthogonal_net(
+                    &mut svg,
+                    &terminals,
+                    &placed,
+                    &circuit,
+                    &BTreeMap::new(),
+                    &occupied,
+                )
+                .unwrap();
+                occupied.extend(segments);
+            }
+        }
+        samples.push(start.elapsed());
+        assert_eq!(svg, expected);
+    }
+    samples.sort();
+    eprintln!("Median for 240 nets: {:?}", samples[5]);
+}

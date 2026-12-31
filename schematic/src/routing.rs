@@ -63,6 +63,8 @@ pub(super) fn draw_orthogonal_net(
         if path.len() < 2 {
             return Err(());
         }
+        let start_owner = terminal_owner(path[0], placed);
+        let end_owner = terminal_owner(*path.last().unwrap(), placed);
         for pair in path.windows(2) {
             if occupied
                 .iter()
@@ -71,8 +73,8 @@ pub(super) fn draw_orthogonal_net(
                 return Err(());
             }
             for (index, item) in placed.iter().enumerate() {
-                if Some(index) != terminal_owner(path[0], placed)
-                    && Some(index) != terminal_owner(*path.last().unwrap(), placed)
+                if Some(index) != start_owner
+                    && Some(index) != end_owner
                     && !segment_clear(pair[0], pair[1], &[routing_hitbox(item, 0.0)])
                 {
                     return Err(());

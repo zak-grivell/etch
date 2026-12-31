@@ -414,12 +414,34 @@ pub(super) fn write_custom_symbols(svg: &mut String, placed: &[Placed<'_>]) {
     svg.push_str("</defs>\n");
 }
 
+pub(super) fn has_builtin_symbol(kind: &str) -> bool {
+    matches!(
+        kind,
+        "voltage-source"
+            | "current-source"
+            | "ground"
+            | "resistor"
+            | "capacitor"
+            | "inductor"
+            | "switch"
+            | "op-amp"
+            | "comparator"
+            | "diode"
+            | "led"
+            | "not-gate"
+            | "and-gate"
+            | "or-gate"
+            | "nand-gate"
+            | "nor-gate"
+            | "d-flip-flop"
+    )
+}
+
 pub(super) fn symbol_id(kind: &str) -> String {
-    match kind {
-        "voltage-source" | "current-source" | "ground" | "resistor" | "capacitor" | "inductor"
-        | "switch" | "op-amp" | "comparator" | "diode" | "led" | "not-gate" | "and-gate"
-        | "or-gate" | "nand-gate" | "nor-gate" | "d-flip-flop" => format!("symbol-{kind}"),
-        _ => "symbol-generic".into(),
+    if has_builtin_symbol(kind) {
+        format!("symbol-{kind}")
+    } else {
+        "symbol-generic".into()
     }
 }
 

@@ -539,7 +539,7 @@ pub(super) fn port_point(
 }
 
 pub(super) fn is_generic_component(component: &Component) -> bool {
-    component.svg.is_none() && symbol_id(&component.kind) == "symbol-generic"
+    component.svg.is_none() && !has_builtin_symbol(&component.kind)
 }
 
 /// Generic ICs used to be squeezed into the same 80x60 tile as a resistor.
