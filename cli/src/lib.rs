@@ -18,8 +18,11 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Check a program and its imports without executing them.
-    Check { file: PathBuf },
+    /// Check one or more programs and their imports without executing them.
+    Check {
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+    },
     /// Evaluate a program and print its resulting values.
     Run { file: PathBuf },
     /// Simulate a circuit and print every node voltage.
@@ -109,6 +112,7 @@ pub enum CliError {
     },
     Evaluation(RunError),
     InvalidSimulation(String),
+    ChecksFailed(Vec<String>),
     TestsFailed(Vec<String>),
     DisplaysFailed(Vec<String>),
     Generation(String),
@@ -120,7 +124,7 @@ impl fmt::Display for CliError {
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Self::Evaluation(error) => write!(f, "{error}"),
             Self::InvalidSimulation(message) => f.write_str(message),
-            Self::TestsFailed(lines) | Self::DisplaysFailed(lines) => {
+            Self::ChecksFailed(lines) | Self::TestsFailed(lines) | Self::DisplaysFailed(lines) => {
                 f.write_str(&lines.join("\n"))
             }
             Self::Generation(message) => f.write_str(message),
@@ -138,11 +142,7 @@ impl From<RunError> for CliError {
 
 pub fn execute(cli: Cli) -> Result<Vec<String>, CliError> {
     match cli.command {
-        Command::Check { file } => {
-            let sources = FileSources::load(&file)?;
-            evaluator::check(&sources)?;
-            Ok(vec![format!("checked {}", file.display())])
-        }
+        Command::Check { files } => check_files(&files),
         Command::Run { file } => {
             let output = evaluate_file(&file)?;
             if output.values.is_empty() {
@@ -323,6 +323,33 @@ fn export_pcb(file: &Path, format: ExportFormat, output: &Path) -> Result<Vec<St
     };
     write_file(output, &contents)?;
     Ok(vec![format!("wrote PCB to {}", output.display())])
+}
+
+fn check_files(files: &[PathBuf]) -> Result<Vec<String>, CliError> {
+    let mut failures = Vec::new();
+    for file in files {
+        let result = FileSources::load(file)
+            .and_then(|sources| evaluator::check(&sources).map_err(CliError::from));
+        match result {
+            Ok(()) => {}
+            Err(error) if files.len() == 1 => return Err(error),
+            Err(error @ CliError::Io { .. }) => failures.push(error.to_string()),
+            Err(error) => failures.push(format!("{}: {error}", file.display())),
+        }
+    }
+    if failures.is_empty() {
+        Ok(files
+            .iter()
+            .map(|file| format!("checked {}", file.display()))
+            .collect())
+    } else {
+        failures.push(format!(
+            "{} of {} checks failed",
+            failures.len(),
+            files.len()
+        ));
+        Err(CliError::ChecksFailed(failures))
+    }
 }
 
 fn evaluate_file(path: &Path) -> Result<evaluator::EvaluationOutput, CliError> {
