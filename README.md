@@ -143,6 +143,11 @@ parameters for compatibility with existing component constructors.
 
 Strings support `\"`, `\\`, `\n`, `\r`, `\t`, and `\0`. Unknown escapes are errors.
 
+`etch simulate` appends net labels and top-level node fields from
+`render(component: ...)` to the voltages of electrically connected nodes.
+For example, the voltage divider prints `node 5: 2.5 V ["output"]`.
+Unnamed nodes keep the original numeric output.
+
 Simulation solves each linearized circuit with pivoting and checks voltage
 convergence with absolute tolerance `1e-9` plus relative tolerance `1e-7`.
 Nonlinear models have a limit of 128 iterations per step. Active floating or
