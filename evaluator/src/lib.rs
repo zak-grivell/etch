@@ -781,6 +781,14 @@ impl Evaluator {
             };
         }
         match (op, lhs, rhs) {
+            (BinaryOperator::Add, Value::String(mut a), Value::String(b)) => {
+                a.push_str(&b);
+                Ok(Value::String(a))
+            }
+            (BinaryOperator::Add, Value::Array(mut a), Value::Array(b)) => {
+                a.extend(b);
+                Ok(Value::Array(a))
+            }
             (BinaryOperator::Equal, a, b) => Ok(Value::Boolean(a == b)),
             (BinaryOperator::Union, Value::Object(mut a), Value::Object(b)) => {
                 a.extend(b);

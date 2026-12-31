@@ -129,6 +129,11 @@ become the render root.
 
 ## Checking, types, and simulation
 
+Use `+` to join two strings or append one array to another. For example,
+`let label = prefix + "_SCL";` builds a signal name and
+`let pins = [clock] + data + [enable];` keeps the pins in order.
+Both operands must be strings or both must be arrays. Nested arrays stay nested.
+
 `check` resolves and type-checks reachable imports without executing assertions,
 simulations, or other top-level expressions. Source-read failures and compiler
 messages include the affected file and byte span. Import paths normalize `.` and

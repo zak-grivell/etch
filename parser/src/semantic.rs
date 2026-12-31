@@ -158,6 +158,19 @@ pub fn compatible(expected: &ValueType, actual: &ValueType) -> bool {
     }
 }
 
+fn concatenation_type(left: &ValueType, right: &ValueType) -> ValueType {
+    use ValueType::*;
+    match (left, right) {
+        (String, String) => String,
+        (Tuple(a), Tuple(b)) => Tuple(a.iter().chain(b).cloned().collect()),
+        (Array(a), Array(b)) => Array(Box::new(unify([(**a).clone(), (**b).clone()]))),
+        (Array(item), Tuple(items)) | (Tuple(items), Array(item)) => Array(Box::new(unify(
+            items.iter().chain([item.as_ref()]).cloned(),
+        ))),
+        _ => Unknown,
+    }
+}
+
 fn number_type(value: &ValueType) -> Option<Option<String>> {
     match value {
         ValueType::Number(symbol) => Some(symbol.clone()),
@@ -510,6 +523,7 @@ impl AstTransform for TypeResolver {
                         }
                         _ => ValueType::Unknown,
                     },
+                    BinaryOperator::Add => concatenation_type(&lhs.meta.ty, &rhs.meta.ty),
                     _ => ValueType::Unknown,
                 };
                 let errors = if ty == ValueType::Unknown
