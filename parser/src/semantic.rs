@@ -84,6 +84,49 @@ impl TypeResolver {
         self.transform_type(AstNode { inner, meta })
             .map(|node| node.inner)
     }
+    // Definitions must match. A failed match arm can fall through to another arm.
+    fn check_definition_pattern(
+        pattern: &AstNode<Pattern<PartialMetadata>, PartialMetadata>,
+        ty: &ValueType,
+        errors: &mut Vec<SemanticError>,
+    ) {
+        match (&pattern.inner, ty) {
+            (Pattern::Object(object), ValueType::Object(fields)) => {
+                for (name, child) in &object.fields {
+                    if let Some(field) = fields.get(name) {
+                        Self::check_definition_pattern(child, field, errors);
+                    } else {
+                        errors.push(Self::error(
+                            &child.meta.span,
+                            format!("object has no field `{name}`"),
+                        ));
+                    }
+                }
+            }
+            (Pattern::Array(array), ValueType::Tuple(items)) => {
+                if array.values.len() != items.len() {
+                    errors.push(Self::error(
+                        &pattern.meta.span,
+                        format!(
+                            "array pattern has length {} but the value has length {}",
+                            array.values.len(),
+                            items.len()
+                        ),
+                    ));
+                }
+                for (child, item) in array.values.iter().zip(items) {
+                    Self::check_definition_pattern(child, item, errors);
+                }
+            }
+            (Pattern::Array(array), ValueType::Array(item)) => {
+                for child in &array.values {
+                    Self::check_definition_pattern(child, item, errors);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn bind(
         &mut self,
         pattern: &AstNode<Pattern<PartialMetadata>, PartialMetadata>,
@@ -221,13 +264,17 @@ impl AstTransform for TypeResolver {
     ) -> Results<AstNode<Definition<Self::To>, Self::To>, Self::Error> {
         self.transform_pattern(inner.lhs)
             .zip(self.transform_expression(inner.rhs))
-            .map(|(lhs, rhs)| {
-                let ty = rhs.meta.ty.clone();
-                self.bind(&lhs, ty);
-                AstNode {
-                    inner: Definition { lhs, rhs },
-                    meta: Self::meta(&meta, ValueType::None),
-                }
+            .flat_map(|(lhs, rhs)| {
+                let mut errors = Vec::new();
+                Self::check_definition_pattern(&lhs, &rhs.meta.ty, &mut errors);
+                self.bind(&lhs, rhs.meta.ty.clone());
+                Results::with_errors(
+                    AstNode {
+                        inner: Definition { lhs, rhs },
+                        meta: Self::meta(&meta, ValueType::None),
+                    },
+                    errors,
+                )
             })
     }
     fn transform_type_definition(
