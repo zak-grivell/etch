@@ -113,20 +113,21 @@ pub fn render(title: &str, traces: &[TraceSeries]) -> String {
     for (index, trace) in traces.iter().enumerate() {
         let color = COLORS[index % COLORS.len()];
         let mut path = String::new();
-        let mut has_point = false;
-        for (time, value) in &trace.samples {
-            if time.is_finite() && value.is_finite() {
-                write!(
-                    path,
-                    "{} {} {} ",
-                    if has_point { "L" } else { "M" },
-                    x(*time),
-                    y(*value)
-                )
-                .unwrap();
-                has_point = true;
-            } else {
-                has_point = false;
+        for run in trace
+            .samples
+            .split(|(t, v)| !t.is_finite() || !v.is_finite())
+        {
+            let mut command = 'M';
+            let mut emit = |(time, value)| {
+                write!(path, "{command} {} {} ", x(time), y(value)).unwrap();
+                command = 'L';
+            };
+            if run.len() as f64 <= 4.0 * plot_width {
+                run.iter().copied().for_each(emit);
+                continue;
+            }
+            for column in run.chunk_by(|a, b| x(a.0).floor() == x(b.0).floor()) {
+                emit_column(column, &mut emit);
             }
         }
         writeln!(
@@ -179,6 +180,32 @@ impl Axis {
     fn value(&self, ratio: f64) -> f64 {
         (self.low * (1.0 - ratio) + self.high * ratio).clamp(-1.0, 1.0) * self.scale
     }
+}
+
+// Preserve the entering and leaving segments and the full vertical extent
+// of each pixel column. Keep extrema in sample order to avoid false edges.
+fn emit_column(samples: &[(f64, f64)], emit: &mut impl FnMut((f64, f64))) {
+    if samples.len() <= 4 {
+        samples.iter().copied().for_each(emit);
+        return;
+    }
+    let (mut low, mut high) = (0, 0);
+    for (i, &(_, value)) in samples.iter().enumerate() {
+        if value < samples[low].1 {
+            low = i;
+        }
+        if value > samples[high].1 {
+            high = i;
+        }
+    }
+    let last = samples.len() - 1;
+    emit(samples[0]);
+    for i in [low.min(high), low.max(high)] {
+        if i != 0 && i != last {
+            emit(samples[i]);
+        }
+    }
+    emit(samples[last]);
 }
 
 fn format_number(value: f64) -> String {
@@ -287,4 +314,37 @@ fn dense_waveform() {
         times.sort_unstable();
         println!("{count} samples: {bytes} bytes, median {:?}", times[10]);
     }
+}
+
+#[test]
+fn column_keeps_endpoints_and_both_spikes_in_order() {
+    for sign in [1.0, -1.0] {
+        let samples = [(0., 0.), (1., sign), (2., 0.), (3., -sign), (4., 0.)];
+        let mut points = vec![];
+        emit_column(&samples, &mut |p| points.push(p));
+        assert_eq!(points, [samples[0], samples[1], samples[3], samples[4]]);
+    }
+}
+
+#[test]
+fn dense_runs_keep_gaps_even_within_a_single_column() {
+    let mut samples = vec![(0., 0.); 5000];
+    samples.push((0., f64::NAN));
+    samples.extend([(0., 1.); 5000]);
+    let svg = render(
+        "gap",
+        &[TraceSeries {
+            name: "x".into(),
+            samples,
+        }],
+    );
+    let trace = svg
+        .split("class=\"trace\"")
+        .nth(1)
+        .unwrap()
+        .split("/>")
+        .next()
+        .unwrap();
+    assert_eq!(trace.matches("M ").count(), 2);
+    assert_eq!(trace.matches("L ").count(), 2);
 }
