@@ -4,6 +4,8 @@ use ast::*;
 
 use crate::resolver::{Symbol, SymbolNode};
 
+mod field_hint;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticError {
     pub span: Span,
@@ -600,8 +602,8 @@ impl AstTransform for TypeResolver {
                         None => (
                             ValueType::Unknown,
                             vec![Self::error(
-                                &meta,
-                                format!("object has no field `{}`", inner.field),
+                                &Span::from(meta.end - inner.field.len()..meta.end),
+                                field_hint::missing(&inner.field, fields),
                             )],
                         ),
                     },

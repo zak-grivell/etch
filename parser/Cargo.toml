@@ -8,3 +8,4 @@ ariadne = "0.6.0"
 ast = { path = '../ast' }
 chumsky = "0.13.0"
 strum = { version = "0.28.0", features = ["derive"] }
+strsim = "0.11"
