@@ -208,27 +208,25 @@ impl Backend {
 }
 
 fn semantic_tokens(source: &str) -> Vec<SemanticToken> {
-    let mut previous = Position::new(0, 0);
+    let mut previous_byte = 0;
     let mut data = Vec::new();
     for item in highlight(source) {
         let mut byte = item.span.start;
         for part in source[item.span].split_inclusive('\n') {
             let text = part.trim_end_matches(['\r', '\n']);
             if !text.is_empty() {
-                let start = position(source, byte);
-                let delta_line = start.line - previous.line;
+                // Highlights are ordered. The position relative to the previous
+                // token start is exactly the delta required by the LSP wire format.
+                let between = &source[previous_byte..byte];
+                let delta = position(between, between.len());
                 data.push(SemanticToken {
-                    delta_line,
-                    delta_start: if delta_line == 0 {
-                        start.character - previous.character
-                    } else {
-                        start.character
-                    },
+                    delta_line: delta.line,
+                    delta_start: delta.character,
                     length: text.encode_utf16().count() as u32,
                     token_type: kind_index(item.kind),
                     token_modifiers_bitset: 0,
                 });
-                previous = start;
+                previous_byte = byte;
             }
             byte += part.len();
         }
@@ -458,4 +456,17 @@ fn benchmark_semantic_tokens() {
         samples.sort_unstable();
         println!("{n} resistors, {count} tokens, median {:?}", samples[10]);
     }
+}
+
+#[test]
+fn semantic_token_deltas_count_utf16_and_reset_after_newlines() {
+    let tokens = semantic_tokens("  \"🔌\" x\r\n\r\n  \"a\r\n\r\nb\" y");
+    let positions: Vec<_> = tokens
+        .iter()
+        .map(|t| (t.delta_line, t.delta_start, t.length))
+        .collect();
+    assert_eq!(
+        positions,
+        [(0, 2, 4), (0, 5, 1), (2, 2, 2), (2, 0, 2), (0, 3, 1)]
+    );
 }
