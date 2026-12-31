@@ -111,19 +111,53 @@ impl SymbolResolver {
 
     fn binding_pattern(
         &mut self,
+        pattern: AstNode<Pattern<ParsedNode>, ParsedNode>,
+    ) -> Results<AstNode<Pattern<SymbolNode>, SymbolNode>, ResolverError> {
+        self.bind_pattern_parts(pattern, &mut BTreeMap::new())
+    }
+
+    fn bind_pattern_parts(
+        &mut self,
         AstNode { inner, meta }: AstNode<Pattern<ParsedNode>, ParsedNode>,
+        seen: &mut BTreeMap<String, usize>,
     ) -> Results<AstNode<Pattern<SymbolNode>, SymbolNode>, ResolverError> {
         match inner {
-            Pattern::Binding(ident) => Results::ok(AstNode {
-                inner: Pattern::Binding(Ident {
-                    ident: Some(self.declare(ident.ident)),
-                }),
-                meta,
-            }),
+            Pattern::Binding(ident) => {
+                let name = ident.ident;
+                let symbol = self.declare(name.clone());
+                let node = AstNode {
+                    inner: Pattern::Binding(Ident {
+                        ident: Some(symbol),
+                    }),
+                    meta,
+                };
+                if name != "_" {
+                    // Object fields are visited in key order. Keep the first
+                    // source occurrence and highlight the later name only.
+                    if let Some(first) = seen.get_mut(&name) {
+                        let end = (*first).max(meta.end);
+                        *first = (*first).min(meta.end);
+                        return Results::with_error(
+                            node,
+                            ResolverError {
+                                span: Span::from(end - name.len()..end),
+                                message: format!(
+                                    "duplicate binding `{name}` in pattern. Use a different name or `_` to ignore a value"
+                                ),
+                            },
+                        );
+                    }
+                    seen.insert(name, meta.end);
+                }
+                Results::ok(node)
+            }
             Pattern::Object(object) => object
                 .fields
                 .into_iter()
-                .map(|(name, pattern)| self.binding_pattern(pattern).map(|pattern| (name, pattern)))
+                .map(|(name, pattern)| {
+                    self.bind_pattern_parts(pattern, seen)
+                        .map(|pattern| (name, pattern))
+                })
                 .collect::<Results<BTreeMap<_, _>, _>>()
                 .map(|fields| AstNode {
                     inner: Pattern::Object(ObjectDestructure { fields }),
@@ -132,7 +166,7 @@ impl SymbolResolver {
             Pattern::Array(array) => array
                 .values
                 .into_iter()
-                .map(|pattern| self.binding_pattern(pattern))
+                .map(|pattern| self.bind_pattern_parts(pattern, seen))
                 .collect::<Results<Vec<_>, _>>()
                 .map(|values| AstNode {
                     inner: Pattern::Array(ArrayDestructure { values }),
