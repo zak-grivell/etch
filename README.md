@@ -110,6 +110,14 @@ use_symbol(
 map every Etch port to its corresponding KiCad pin or pad number. A
 schematic-only item such as a power symbol uses an empty footprint string.
 
+To audit wiring before layout, run
+`etch export netlist examples/flight_computer/main.etch -o pins.csv`.
+Each row pairs a component port with its declared KiCad pin, electrical root
+and net name. Sort by root to see connected ports, even if names collide.
+The component number is the one-based design order, independent of KiCad
+references. A blank pin means no mapping was supplied. This export needs
+no installed libraries and does not verify the mapping against hardware.
+
 The installed binary is named `etch`, so the equivalent installed commands use
 `etch check`, `etch test`, and so on. Imports are resolved relative to the main
 file's directory; bundled `std/*.etch` imports are always available.

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand, ValueEnum};
 use evaluator::{RunError, SourceProvider, Value, evaluate};
 
+mod netlist;
+
 #[cfg(test)]
 mod test;
 
@@ -32,7 +34,7 @@ pub enum Command {
     },
     /// Run all language tests registered by a program.
     Test { file: PathBuf },
-    /// Export a schematic or PCB using the shared layout for the selected format.
+    /// Export a schematic, PCB or pin-to-net table.
     Export {
         #[command(subcommand)]
         target: ExportTarget,
@@ -77,6 +79,12 @@ pub enum Command {
 
 #[derive(Subcommand, Debug)]
 pub enum ExportTarget {
+    /// Write one CSV row per component port without loading KiCad libraries.
+    Netlist {
+        file: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Export the logical schematic.
     Schematic {
         file: PathBuf,
@@ -214,6 +222,7 @@ pub fn execute(cli: Cli) -> Result<Vec<String>, CliError> {
             }
         }
         Command::Export { target } => match target {
+            ExportTarget::Netlist { file, output } => netlist::export(&file, &output),
             ExportTarget::Schematic {
                 file,
                 format,
