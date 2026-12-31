@@ -36,7 +36,9 @@ fn checks_and_runs_files_with_relative_imports() {
     fs::write(directory.0.join("module.etch"), "export let answer = 42").unwrap();
 
     let checked = execute(Cli {
-        command: Command::Check { file: main.clone() },
+        command: Command::Check {
+            files: vec![main.clone()],
+        },
     })
     .unwrap();
     assert!(checked[0].starts_with("checked "));
@@ -244,14 +246,18 @@ fn check_reads_only_reachable_imports_and_keeps_diagnostics() {
     fs::write(directory.0.join("broken.etch"), [255, 254]).unwrap();
     assert!(
         execute(Cli {
-            command: Command::Check { file: main.clone() }
+            command: Command::Check {
+                files: vec![main.clone()]
+            }
         })
         .is_ok()
     );
     fs::write(&main, "from \"broken.etch\" import { x }").unwrap();
     assert!(
         execute(Cli {
-            command: Command::Check { file: main.clone() }
+            command: Command::Check {
+                files: vec![main.clone()]
+            }
         })
         .unwrap_err()
         .to_string()
@@ -259,10 +265,50 @@ fn check_reads_only_reachable_imports_and_keeps_diagnostics() {
     );
     fs::write(&main, "let x = unknown").unwrap();
     let diagnostic = execute(Cli {
-        command: Command::Check { file: main },
+        command: Command::Check { files: vec![main] },
     })
     .unwrap_err()
     .to_string();
     assert!(diagnostic.contains("undefined name `unknown`"));
     assert!(diagnostic.contains("8..15"));
+}
+
+#[test]
+fn checks_each_entry_with_its_own_import_root_and_reports_all_failures() {
+    assert!(Cli::try_parse_from(["etch", "check"]).is_err());
+    let directory = TempDirectory::new();
+    let first = directory.0.join("a/main.etch");
+    let second = directory.0.join("b/main.etch");
+    let missing = directory.0.join("missing.etch");
+    for (entry, name) in [(&first, "one"), (&second, "two")] {
+        let parent = entry.parent().unwrap();
+        fs::create_dir(parent).unwrap();
+        fs::write(parent.join("module.etch"), format!("export let {name} = 1")).unwrap();
+        fs::write(
+            entry,
+            format!(r#"from "module.etch" import {{ {name} }}; {name}"#),
+        )
+        .unwrap();
+    }
+    let check = |paths: &[&PathBuf]| {
+        let args = ["etch", "check"]
+            .map(std::ffi::OsStr::new)
+            .into_iter()
+            .chain(paths.iter().map(|p| p.as_os_str()));
+        execute(Cli::try_parse_from(args).unwrap())
+    };
+    assert_eq!(
+        check(&[&first, &second]).unwrap(),
+        [
+            format!("checked {}", first.display()),
+            format!("checked {}", second.display())
+        ]
+    );
+
+    fs::write(&second, "let x = unknown").unwrap();
+    let error = check(&[&missing, &first, &second]).unwrap_err().to_string();
+    assert!(error.contains(&missing.display().to_string()));
+    assert!(error.contains(&second.display().to_string()));
+    assert!(error.contains("undefined name `unknown`"));
+    assert!(error.ends_with("2 of 3 checks failed"));
 }

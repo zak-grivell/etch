@@ -134,6 +134,11 @@ simulations, or other top-level expressions. Source-read failures and compiler
 messages include the affected file and byte span. Import paths normalize `.` and
 `..` relative to the main file's directory.
 
+Check several entry points in one command, for example
+`etch check examples/*.etch examples/flight_computer/*.etch`. Each file uses its
+own import root. The command reports all failed checks and exits with a nonzero
+status if any file fails.
+
 Numeric literals retain unit labels (`2mV + 3mV` produces `0.005 V`). Named aliases
 support numeric, object, array, tuple, optional, union, and function types. Object
 arguments may contain additional fields; array literals are checked positionally
