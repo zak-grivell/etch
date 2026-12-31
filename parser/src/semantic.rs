@@ -76,6 +76,26 @@ impl TypeResolver {
         }
     }
 
+    fn bind_match(
+        &mut self,
+        pattern: &AstNode<Pattern<PartialMetadata>, PartialMetadata>,
+        ty: &ValueType,
+    ) {
+        let Pattern::Object(record) = &pattern.inner else {
+            self.bind(pattern, ty.clone());
+            return;
+        };
+        for (name, child) in &record.fields {
+            let mut types = Vec::new();
+            match_field_types(ty, name, &mut types);
+            let field = if types.is_empty() || types.contains(&ValueType::Unknown) {
+                ValueType::Unknown
+            } else {
+                unify(types)
+            };
+            self.bind_match(child, &field);
+        }
+    }
     fn raw_type(
         &mut self,
         inner: Type<SymbolNode>,
@@ -124,6 +144,23 @@ impl TypeResolver {
             }
             _ => {}
         }
+    }
+}
+
+// Object patterns test field presence at runtime. Collect every declared
+// type for this field, even when a sibling field is absent from a variant:
+// structural object types permit extra fields.
+fn match_field_types(ty: &ValueType, name: &str, types: &mut Vec<ValueType>) {
+    match ty {
+        ValueType::Union(options) => {
+            for option in options {
+                match_field_types(option, name, types);
+            }
+        }
+        ValueType::Optional(inner) => match_field_types(inner, name, types),
+        ValueType::Object(fields) => types.extend(fields.get(name).cloned()),
+        ValueType::Unknown => types.push(ValueType::Unknown),
+        _ => {}
     }
 }
 
@@ -272,7 +309,7 @@ impl AstTransform for TypeResolver {
                 .map(|arm| {
                     let pattern = match arm.pattern {
                         Some(v) => self.transform_pattern(v).map(|pattern| {
-                            self.bind(&pattern, on.meta.ty.clone());
+                            self.bind_match(&pattern, &on.meta.ty);
                             Some(pattern)
                         }),
                         None => Results::ok(None),
