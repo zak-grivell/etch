@@ -261,3 +261,30 @@ fn extreme_values_and_long_legends_remain_inside_a_finite_canvas() {
     assert!(!flat.contains("NaN"));
     assert!(!flat.contains("inf"));
 }
+
+#[test]
+#[ignore = "release benchmark for oversampled waveforms"]
+fn dense_waveform() {
+    use std::{hint::black_box, time::Instant};
+
+    for count in [500, 100_000] {
+        let traces = [TraceSeries {
+            name: "Vout".into(),
+            samples: (0..count)
+                .map(|i| {
+                    let t = i as f64 / count as f64;
+                    (t, (t * std::f64::consts::TAU * 60.0).sin())
+                })
+                .collect(),
+        }];
+        let bytes = render("60 Hz", &traces).len();
+        let mut times = [std::time::Duration::ZERO; 21];
+        for time in &mut times {
+            let start = Instant::now();
+            black_box(render("60 Hz", black_box(&traces)));
+            *time = start.elapsed();
+        }
+        times.sort_unstable();
+        println!("{count} samples: {bytes} bytes, median {:?}", times[10]);
+    }
+}
