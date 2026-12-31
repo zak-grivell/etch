@@ -61,6 +61,7 @@ pub(super) enum NativeFunctionKind {
     Display,
     PcbConfig,
     Render,
+    Len,
 }
 
 impl PartialEq for Value {
