@@ -415,7 +415,7 @@ impl Circuit {
         for row in &mut matrix {
             let scale = row[..n].iter().copied().map(f64::abs).fold(0.0, f64::max);
             if scale == 0.0 {
-                return Err(error("floating net: no voltage reference"));
+                return Err(error(&inner.reference_error(&roots, &unknowns)));
             }
             for value in row {
                 *value /= scale;
@@ -433,9 +433,7 @@ impl Circuit {
                 })
                 .unwrap();
             if matrix[pivot][column].abs() < 1e-12 {
-                return Err(error(
-                    "floating or ill-conditioned circuit: no unique voltage solution",
-                ));
+                return Err(error(&inner.reference_error(&roots, &unknowns)));
             }
             matrix.swap(column, pivot);
             let divisor = matrix[column][column];
@@ -466,6 +464,71 @@ impl Circuit {
             }
         }
         Ok(())
+    }
+}
+
+impl CircuitState {
+    // Only rebuild connectivity on failure. A positive conductance ties the
+    // voltages together, whereas a current source provides no reference.
+    fn reference_error(
+        &self,
+        roots: &BTreeMap<u64, u64>,
+        unknowns: &BTreeMap<u64, usize>,
+    ) -> String {
+        let mut graph = CircuitDesign::default();
+        for &node in unknowns.keys() {
+            graph.add_node(node);
+        }
+        for &(a, b, g) in &self.conductances {
+            if g > 0.0 {
+                graph.connect(roots[&a], roots[&b]);
+            }
+        }
+        let groups = graph.electrical_roots();
+        let referenced = self
+            .fixed
+            .keys()
+            .chain(self.voltage_drives.iter().map(|(node, _, _)| node))
+            .filter_map(|node| groups.get(&roots[node]).copied())
+            .collect::<BTreeSet<_>>();
+        let mut islands = BTreeMap::<u64, Vec<String>>::new();
+        let mut names = BTreeMap::<u64, Vec<String>>::new();
+        for (label, nodes) in &self.design.net_labels {
+            if let Some(node) = nodes.first() {
+                names
+                    .entry(roots[node])
+                    .or_default()
+                    .push(format!("{label:?}"));
+            }
+        }
+        for (index, component) in self.design.components.iter().enumerate() {
+            for (port, node) in &component.ports {
+                let name = component.label.as_ref().unwrap_or(&component.kind);
+                names
+                    .entry(roots[node])
+                    .or_default()
+                    .push(format!("#{} {name}.{port}", index + 1));
+            }
+        }
+        for &node in unknowns.keys() {
+            let group = groups[&node];
+            if !referenced.contains(&group) {
+                let mut net = format!("node {node}");
+                if let Some(labels) = names.get(&node) {
+                    net.push_str(&format!(" ({})", labels.join(", ")));
+                }
+                islands.entry(group).or_default().push(net);
+            }
+        }
+        if islands.is_empty() {
+            return "ill-conditioned circuit: no reliable voltage solution".into();
+        }
+        let mut message = String::from("floating nets: no voltage reference");
+        for (i, nets) in islands.values().enumerate() {
+            message.push_str(&format!("\n  island {}: {}", i + 1, nets.join(", ")));
+        }
+        message.push_str("\nCheck each island for a missing path to ground or a voltage source.");
+        message
     }
 }
 
