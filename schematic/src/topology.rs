@@ -242,58 +242,47 @@ pub(super) fn section_names(circuit: &CircuitDesign) -> Vec<String> {
 }
 
 pub(super) fn graph_layers(components: &[&Component], roots: &BTreeMap<u64, u64>) -> Vec<usize> {
-    if components.is_empty() {
-        return Vec::new();
+    struct Net {
+        components: usize,
+        grounded: bool,
+        first: usize,
     }
-    let mut root_usage = BTreeMap::<u64, usize>::new();
-    for component in components {
-        for root in component
+
+    let mut nets = std::collections::HashMap::<u64, Net>::new();
+    let mut connections = Vec::with_capacity(components.len());
+    for (index, component) in components.iter().enumerate() {
+        let mut signals = component
             .ports
             .values()
             .map(|node| roots.get(node).copied().unwrap_or(*node))
-            .collect::<BTreeSet<_>>()
-        {
-            *root_usage.entry(root).or_default() += 1;
+            .collect::<Vec<_>>();
+        // Multiple pins on the same net count as one component.
+        signals.sort_unstable();
+        signals.dedup();
+        for &root in &signals {
+            let net = nets.entry(root).or_insert(Net {
+                first: index,
+                components: 0,
+                grounded: false,
+            });
+            net.components += 1;
+            net.grounded |= component.kind == "ground";
         }
+        connections.push(signals);
     }
-    let rail_roots = components
-        .iter()
-        .filter(|component| component.kind == "ground")
-        .flat_map(|component| component.ports.values())
-        .map(|node| roots.get(node).copied().unwrap_or(*node))
-        .chain(
-            root_usage
-                .iter()
-                .filter_map(|(root, usage)| (*usage >= 3).then_some(*root)),
-        )
-        .collect::<BTreeSet<_>>();
-    let nets = components
-        .iter()
-        .map(|component| {
-            component
-                .ports
-                .values()
-                .map(|node| roots.get(node).copied().unwrap_or(*node))
-                .filter(|root| !rail_roots.contains(root))
-                .collect::<BTreeSet<_>>()
-        })
-        .collect::<Vec<_>>();
-    // Component declarations normally follow signal flow. Using the longest
-    // connection to an earlier declaration preserves that flow even in a loop;
-    // shortest-path BFS collapses both sides of a source into the same column.
-    let mut layers = vec![0; components.len()];
-    for index in 0..components.len() {
-        let previous = (0..index)
-            .filter(|other| !nets[index].is_disjoint(&nets[*other]))
-            .map(|other| layers[other])
-            .max();
-        layers[index] = match previous {
-            Some(layer) if components[index].kind == "ground" => layer,
-            Some(layer) => layer + 1,
-            // Independent branches belong in rows, not in an ever-deeper
-            // diagonal merely because they were declared later.
-            None => 0,
-        };
+
+    // Non-rail nets have at most two components. The second endpoint
+    // therefore sees exactly one predecessor, even in a feedback loop.
+    let mut layers = Vec::with_capacity(components.len());
+    for (index, signals) in connections.into_iter().enumerate() {
+        let mut layer = 0;
+        for root in signals {
+            let net = &nets[&root];
+            if !net.grounded && net.components == 2 && net.first < index {
+                layer = layer.max(layers[net.first] + 1);
+            }
+        }
+        layers.push(layer);
     }
     layers
 }
@@ -594,4 +583,78 @@ pub(super) fn svg_port(svg: &str, symbol: &str, name: &str) -> Option<(f64, f64)
         let (x, y) = coordinates.split_once(',')?;
         Some((x.parse().ok()?, y.parse().ok()?))
     })
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    fn part(kind: &str, a: u64, b: u64) -> Component {
+        Component {
+            kind: kind.into(),
+            ports: BTreeMap::from([("a".into(), a), ("b".into(), b)]),
+            label: None,
+            value: None,
+            section: None,
+            svg: None,
+            kicad: None,
+        }
+    }
+
+    #[test]
+    fn layers_follow_the_longest_signal_path_and_ignore_rails() {
+        let components = [
+            part("resistor", 0, 1),
+            part("resistor", 1, 2),
+            part("resistor", 8, 3),
+            part("resistor", 3, 4),
+            part("capacitor", 4, 4),
+            part("ground", 5, 5),
+            part("resistor", 9, 5),
+        ];
+        // Ports 2 and 3 are aliases, making their net a three-component rail.
+        let roots = BTreeMap::from([(3, 2)]);
+        assert_eq!(
+            graph_layers(&components.iter().collect::<Vec<_>>(), &roots),
+            [0, 1, 0, 0, 1, 0, 0]
+        );
+        assert_eq!(
+            graph_layers(
+                &components[..4].iter().collect::<Vec<_>>(),
+                &BTreeMap::from([(4, 2)])
+            ),
+            [0, 1, 0, 2]
+        );
+    }
+
+    #[test]
+    #[ignore = "release timing fixture for graph_layers"]
+    fn benchmark_led_array_layers() {
+        for strings in [16, 128, 512] {
+            // Independent strings sharing supply and return rails.
+            let parts: Vec<_> = (0..strings)
+                .flat_map(|i| {
+                    let n = 2 + i * 3;
+                    [
+                        part("resistor", 0, n),
+                        part("led", n, n + 1),
+                        part("led", n + 1, n + 2),
+                        part("led", n + 2, 1),
+                    ]
+                })
+                .collect();
+            let components: Vec<_> = parts.iter().collect();
+            let roots = (0..2 + strings * 3).map(|n| (n, n)).collect();
+            let expected = [0, 1, 2, 3].repeat(strings as usize);
+            let mut samples = [std::time::Duration::ZERO; 21];
+            for sample in &mut samples {
+                let start = std::time::Instant::now();
+                let layers = graph_layers(&components, &roots);
+                *sample = start.elapsed();
+                assert_eq!(layers, expected);
+            }
+            samples.sort_unstable();
+            eprintln!("{} components: median {:?}", components.len(), samples[10]);
+        }
+    }
 }
