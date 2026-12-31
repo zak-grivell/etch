@@ -166,6 +166,10 @@ when libraries are outside the standard KiCad installation paths. Missing
 footprints or mapped pads produce errors. SVG remains available for inspecting
 an incomplete route; KiCad PCB export rejects unrouted connections.
 
+Open the PCB SVG directly in a browser with CSS `:has()` support. Hover over
+a pad or trace or use Tab to highlight its net across layers. The bottom margin
+shows the net name. Highlighting includes unrouted pads on that net.
+
 References come from the symbol library and are assigned once for both exports.
 Symbol property inheritance is preserved. Schematic export supports common pins
 and unit 1 in the normal symbol style; mappings to other units/styles are rejected
