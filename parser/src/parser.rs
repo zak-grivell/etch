@@ -278,7 +278,47 @@ where
                 .spanned_node()
                 .boxed();
 
-            let atom = choice((primitive, node, object, array, lambda, block, ident_expr)).boxed();
+            // Branch braces always delimit blocks, even for a single name.
+            // Use the existing guard checker and lazy match evaluation.
+            let conditional = keyword!(If)
+                .ignore_then(expression.clone())
+                .then(block.clone())
+                .then_ignore(just(Token::Identifier("else")))
+                .then(block.clone())
+                .map(|((condition, yes), no): ((ParsedExpression, _), _)| {
+                    Expression::Match(ast::Match {
+                        on: Box::new(AstNode {
+                            inner: Expression::Primative(Primative::Boolean(true)),
+                            meta: condition.meta,
+                        }),
+                        arms: vec![
+                            ast::MatchArm {
+                                pattern: None,
+                                condition: Some(Box::new(condition)),
+                                result: Box::new(yes),
+                            },
+                            ast::MatchArm {
+                                pattern: None,
+                                condition: None,
+                                result: Box::new(no),
+                            },
+                        ],
+                    })
+                })
+                .spanned_node()
+                .boxed();
+
+            let atom = choice((
+                primitive,
+                node,
+                object,
+                array,
+                lambda,
+                block,
+                conditional,
+                ident_expr,
+            ))
+            .boxed();
 
             let tree = choice((
                 atom,

@@ -79,3 +79,24 @@ output.nodes <- @
       (identifier)
       (identifier))
     (node)))
+
+==================
+Conditional branches and contextual else
+==================
+let else = 0;
+let level = if enabled { high } else { else };
+
+---
+
+(source_file
+  (definition
+    (identifier)
+    (number))
+  (definition
+    (identifier)
+    (if_expression
+      (identifier)
+      (block
+        (identifier))
+      (block
+        (identifier)))))

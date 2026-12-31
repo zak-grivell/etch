@@ -182,6 +182,28 @@ fn evaluates_matches_and_guards() {
 }
 
 #[test]
+fn conditionals_are_lazy_and_keep_branch_bindings_local() {
+    assert_eq!(
+        run(
+            "let else = 2; let high = 5; if true { high } else { 1 / 0 }; 1 + if false { 1 / 0 } else { let high = else; high }; high"
+        ),
+        vec![Value::Number(5.0), Value::Number(3.0), Value::Number(5.0)]
+    );
+    let output = evaluate(&Sources::single(
+        "let flag = () -> { let probe = @; true }; if flag() { @ } else { @ }",
+    ))
+    .unwrap();
+    // Ground, one condition probe, and the selected output.
+    assert_eq!(output.circuit.node_count(), 3);
+}
+
+#[test]
+fn conditions_with_dynamic_types_still_require_booleans() {
+    let result = evaluate(&Sources::single("if ground { 1 } else { 2 }"));
+    assert!(matches!(result, Err(RunError::Evaluation(e)) if e.message.contains("boolean")));
+}
+
+#[test]
 fn connects_nodes() {
     let values = run("@ <- @");
     let Value::Node(node) = &values[0] else {

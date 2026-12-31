@@ -34,6 +34,19 @@ fn keeps_keywords_inside_identifiers() {
 }
 
 #[test]
+fn checks_both_branches_and_the_boolean_condition() {
+    let source = "if 42 { 1 } else { 2 }";
+    let errors = compile(source).unwrap_err();
+    let diagnostic = errors[0].diagnostic();
+    assert_eq!(&source[diagnostic.span], "42");
+    assert!(diagnostic.message.contains("boolean"));
+    assert!(compile("if true { 1 }").is_err());
+    assert!(compile("if true { 1 } else { missing }").is_err());
+    assert!(compile("if false { true + 1 } else { 0 }").is_err());
+    assert!(compile("if true { let x = 1; x } else { 0 }; x").is_err());
+}
+
+#[test]
 fn rejects_duplicate_named_fields() {
     assert!(compile("f(value: 1, value: 2)").is_err());
 }

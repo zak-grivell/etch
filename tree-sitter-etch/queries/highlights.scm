@@ -10,7 +10,7 @@
 (object_field name: (identifier) @variable.other.member)
 (field_access field: (identifier) @variable.other.member)
 (call function: (identifier) @function)
-["let" "type" "return" "from" "import" "export" "match" "if"] @keyword
+["let" "type" "return" "from" "import" "export" "match" "if" "else"] @keyword
 ["+" "-" "*" "/" "!" "==" "<" ">" "<=" ">=" "<-" "->" "|" "=" "?"] @operator
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
 ["," ";" ":" "."] @punctuation.delimiter

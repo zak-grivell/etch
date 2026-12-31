@@ -549,9 +549,14 @@ impl Evaluator {
                         continue;
                     }
                     let guarded = match &arm.condition {
-                        Some(condition) => {
-                            matches!(evaluator.expression_node(condition)?, Value::Boolean(true))
-                        }
+                        Some(condition) => match evaluator.expression_node(condition)? {
+                            Value::Boolean(value) => value,
+                            _ => {
+                                return Err(
+                                    self.error(condition.meta.span, "condition must be boolean")
+                                );
+                            }
+                        },
                         None => true,
                     };
                     if guarded {
