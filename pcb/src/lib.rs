@@ -633,7 +633,7 @@ fn draw(circuit: &CircuitDesign, config: &PcbConfig, layout: &PcbLayout) -> Stri
     let mut svg = String::new();
     writeln!(
         svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" class="etch-pcb" width="{width}" height="{height}" viewBox="0 0 {width} {height}">"#
     )
     .unwrap();
     svg.push_str(r##"<rect width="100%" height="100%" fill="#111827"/>"##);
@@ -644,6 +644,37 @@ fn draw(circuit: &CircuitDesign, config: &PcbConfig, layout: &PcbLayout) -> Stri
         config.height * SCALE
     )
     .unwrap();
+
+    // Use numeric roots as selectors. Net names are arbitrary user text.
+    let roots = circuit.electrical_roots();
+    let names = circuit.net_names();
+    let pad_root = |pad: &Pad| {
+        pad.node
+            .map(|node| roots.get(&node).copied().unwrap_or(node))
+    };
+    let visible = layout
+        .components
+        .iter()
+        .flat_map(|item| &item.pads)
+        .filter_map(pad_root)
+        .chain(layout.traces.iter().map(|trace| trace.root))
+        .collect::<std::collections::BTreeSet<_>>();
+    svg.push_str("<style>.etch-pcb text { pointer-events: none }\n");
+    for root in &visible {
+        // Hover temporarily overrides a keyboard selection. Keep paths and pads
+        // in their original paint order rather than grouping them by net.
+        writeln!(svg, ".etch-pcb:has(.net-{root}:hover) .net-{root}, .etch-pcb:not(:has([tabindex]:hover)):has(.net-{root}:focus) .net-{root} {{ stroke: white; opacity: 1; visibility: visible }}").unwrap();
+    }
+    svg.push_str("</style>\n");
+    let name = |root: u64| {
+        names
+            .get(&root)
+            .map(|n| escape_xml(n))
+            .unwrap_or_else(|| format!("Net-{root}"))
+    };
+    for root in visible {
+        writeln!(svg, r#"<text class="net-{root}" x="{BORDER}" y="{}" visibility="hidden" font-family="monospace" font-size="12" fill="white" stroke-width="0">Net: {}</text>"#, height - 8.0, name(root)).unwrap();
+    }
 
     let colors = ["#fbbf24", "#38bdf8", "#fb7185", "#c084fc"];
     for trace in &layout.traces {
@@ -662,13 +693,13 @@ fn draw(circuit: &CircuitDesign, config: &PcbConfig, layout: &PcbLayout) -> Stri
                 });
         writeln!(
             svg,
-            r#"<path d="{path}" fill="none" stroke="{color}" stroke-width="{}" stroke-linejoin="round" opacity="0.9"/>"#,
-            (config.min_trace_width * SCALE).max(1.5)
+            r#"<path d="{path}" fill="none" stroke="{color}" stroke-width="{}" stroke-linejoin="round" opacity="0.9" class="net-{}" tabindex="0"><title>{} · Layer {}</title></path>"#,
+            (config.min_trace_width * SCALE).max(1.5), trace.root, name(trace.root), trace.layer + 1
         )
         .unwrap();
     }
 
-    for (index, item) in layout.components.iter().enumerate() {
+    for item in &layout.components {
         let component = &circuit.components[item.component_index];
         let center = map(item.center);
         writeln!(
@@ -682,12 +713,23 @@ fn draw(circuit: &CircuitDesign, config: &PcbConfig, layout: &PcbLayout) -> Stri
         .unwrap();
         for pad in &item.pads {
             let point = map(pad.point);
-            writeln!(
+            write!(
                 svg,
-                r##"<circle cx="{}" cy="{}" r="4" fill="#fbbf24" stroke="#111827"/>"##,
+                r##"<circle cx="{}" cy="{}" r="4" fill="#fbbf24" stroke="#111827""##,
                 point.x, point.y
             )
             .unwrap();
+            if let Some(root) = pad_root(pad) {
+                writeln!(
+                    svg,
+                    r#" class="net-{root}" tabindex="0"><title>{} · Pad {}</title></circle>"#,
+                    name(root),
+                    escape_xml(&pad.number)
+                )
+                .unwrap();
+            } else {
+                svg.push_str("/>\n");
+            }
         }
         let label = component
             .label
@@ -701,7 +743,6 @@ fn draw(circuit: &CircuitDesign, config: &PcbConfig, layout: &PcbLayout) -> Stri
             escape_xml(label)
         )
         .unwrap();
-        let _ = index;
     }
     writeln!(
         svg,
@@ -713,7 +754,6 @@ fn draw(circuit: &CircuitDesign, config: &PcbConfig, layout: &PcbLayout) -> Stri
         layout.unrouted_connections
     )
     .unwrap();
-    let _ = circuit;
     svg.push_str("</svg>\n");
     svg
 }
@@ -721,6 +761,88 @@ fn draw(circuit: &CircuitDesign, config: &PcbConfig, layout: &PcbLayout) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn net_preview_links_twelve_pads_across_two_layers() {
+        let mut circuit = CircuitDesign::default();
+        circuit.add_net_label("A<&\"".into(), 1);
+        for i in 2..=12 {
+            circuit.connect(1, i);
+        }
+        circuit.add_node(13);
+        circuit.components.push(Component {
+            kind: "header".into(),
+            label: None,
+            value: None,
+            ports: BTreeMap::new(),
+            section: None,
+            svg: None,
+            kicad: None,
+        });
+        let point = |i: u64| Point {
+            x: i as f64 - 7.5,
+            y: 0.0,
+        };
+        let pads = (1..=14)
+            .map(|i| Pad {
+                number: format!("<{i}>"),
+                node: (i < 14).then_some(i),
+                point: point(i),
+                width: 0.5,
+                height: 0.5,
+                through: true,
+            })
+            .collect();
+        let layout = PcbLayout {
+            components: vec![PlacedComponent {
+                component_index: 0,
+                center: Point { x: 0.0, y: 0.0 },
+                width: 14.,
+                height: 1.,
+                rotation: 0,
+                pads,
+                footprint: Footprint {
+                    definition: circuit_ir::sexpr::SExpr::atom("fixture"),
+                    pads: vec![],
+                    width: 14.,
+                    height: 1.,
+                },
+            }],
+            nets: BTreeMap::new(),
+            unrouted_connections: 0,
+            traces: (1..12)
+                .map(|i| TraceSegment {
+                    root: 1,
+                    layer: (i % 2) as usize,
+                    points: vec![
+                        point(i),
+                        Point { y: 2., ..point(i) },
+                        Point {
+                            y: 2.,
+                            ..point(i + 1)
+                        },
+                        point(i + 1),
+                    ],
+                })
+                .collect(),
+        };
+        let config = PcbConfig {
+            width: 30.,
+            height: 10.,
+            layers: 2,
+            min_trace_width: 0.2,
+            clearance: 0.2,
+        };
+        let svg = draw(&circuit, &config, &layout);
+        assert_eq!(svg.matches(r#"class="net-1" tabindex="0""#).count(), 23);
+        assert_eq!(svg.matches(r#"class="net-13" tabindex="0""#).count(), 1);
+        assert_eq!(svg.matches(r#"tabindex="0""#).count(), 24);
+        assert!(svg.contains("Net: A&lt;&amp;&quot;"));
+        assert!(svg.contains("Pad &lt;12&gt;"));
+        assert!(svg.contains("Layer 1") && svg.contains("Layer 2"));
+        assert!(svg.contains(":has(.net-1:hover) .net-1"));
+        assert!(svg.contains(":has(.net-1:focus) .net-1"));
+    }
 
     #[test]
     fn obstacle_router_does_not_cross_component_body() {
