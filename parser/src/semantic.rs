@@ -179,6 +179,34 @@ fn unify(types: impl IntoIterator<Item = ValueType>) -> ValueType {
     }
 }
 
+// A match that falls through evaluates to no value. Only a binding or
+// an exact Boolean pattern with a guaranteed guard covers a given input.
+fn partial_boolean_match(
+    on: &AstNode<Expression<PartialMetadata>, PartialMetadata>,
+    arms: &[MatchArm<PartialMetadata>],
+) -> bool {
+    if on.meta.ty != ValueType::Boolean {
+        return false;
+    }
+    let covered = |value| {
+        arms.iter().any(|arm| {
+            let guaranteed = arm.condition.as_ref().is_none_or(|guard| {
+                matches!(guard.inner, Expression::Primative(Primative::Boolean(true)))
+            });
+            guaranteed
+                && match arm.pattern.as_ref().map(|pattern| &pattern.inner) {
+                    None | Some(Pattern::Binding(_)) => true,
+                    Some(Pattern::Primative(Primative::Boolean(b))) => *b == value,
+                    _ => false,
+                }
+        })
+    };
+    match on.inner {
+        Expression::Primative(Primative::Boolean(value)) => !covered(value),
+        _ => !covered(true) || !covered(false),
+    }
+}
+
 #[ast::transformer]
 impl AstTransform for TypeResolver {
     type Error = SemanticError;
@@ -299,7 +327,10 @@ impl AstTransform for TypeResolver {
                 })
                 .collect::<Results<Vec<MatchArm<PartialMetadata>>, _>>();
             arms.map(|arms| {
-                let ty = unify(arms.iter().map(|arm| arm.result.meta.ty.clone()));
+                let mut ty = unify(arms.iter().map(|arm| arm.result.meta.ty.clone()));
+                if partial_boolean_match(&on, &arms) && !compatible(&ty, &ValueType::None) {
+                    ty = ValueType::Optional(Box::new(ty));
+                }
                 AstNode {
                     inner: Match {
                         on: Box::new(on),
@@ -552,6 +583,12 @@ impl AstTransform for TypeResolver {
                         for (name, expected) in params {
                             match args.get(name) {
                                 Some(actual) if compatible(expected, &actual.meta.ty) => {}
+                                Some(actual) if matches!(&actual.meta.ty, ValueType::Optional(inner) if compatible(expected, inner)) => {
+                                    errors.push(Self::error(
+                                        &actual.meta.span,
+                                        format!("argument `{name}` may have no value. Provide a fallback or accept an optional parameter"),
+                                    ))
+                                }
                                 Some(_) => errors.push(Self::error(
                                     &meta,
                                     format!("argument `{name}` has the wrong type"),
