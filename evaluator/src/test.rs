@@ -869,3 +869,68 @@ fn aliasing_a_recursive_closure_keeps_its_self_binding() {
         vec![Value::Number(120.0)]
     );
 }
+
+#[test]
+#[ignore = "release benchmark of a resistor string DAC sweep"]
+fn benchmark_resistor_string() {
+    for count in [64, 256, 512] {
+        let circuit = crate::Circuit::default();
+        let low = circuit.ground();
+        let nodes: Vec<_> = (0..count).map(|_| circuit.node()).collect();
+        {
+            let mut state = circuit.inner.borrow_mut();
+            state.fixed.insert(low.id, 0.0);
+            state.conductances.push((low.id, nodes[0].id, 0.001));
+            for pair in nodes.windows(2) {
+                state.conductances.push((pair[0].id, pair[1].id, 0.001));
+            }
+        }
+        let mut samples = vec![];
+        for step in 1..=11 {
+            let reference = step as f64 / 4.0;
+            circuit
+                .inner
+                .borrow_mut()
+                .fixed
+                .insert(nodes[count - 1].id, reference);
+            let start = std::time::Instant::now();
+            circuit.solve_iteration().unwrap();
+            samples.push(start.elapsed());
+            for (index, node) in nodes.iter().enumerate() {
+                let expected = reference * (index + 1) as f64 / count as f64;
+                assert!((circuit.voltage(node).unwrap() - expected).abs() < 1e-9);
+            }
+        }
+        samples.sort();
+        eprintln!("{count} resistors: {samples:?}");
+    }
+}
+
+#[test]
+fn solves_a_branched_network_with_a_shared_load() {
+    // Both branches feed the same load, so eliminating the junction
+    // introduces a nonzero coupling between previously unrelated rows.
+    let circuit = crate::Circuit::default();
+    let ground = circuit.ground();
+    let junction = circuit.node();
+    let a = circuit.node();
+    let b = circuit.node();
+    {
+        let mut state = circuit.inner.borrow_mut();
+        state.fixed.insert(ground.id, 0.0);
+        state.conductances.extend([
+            (junction.id, ground.id, 1.0),
+            (junction.id, a.id, 1.0),
+            (junction.id, b.id, 2.0),
+            (a.id, ground.id, 1.0),
+            (b.id, ground.id, 1.0),
+        ]);
+        state
+            .currents
+            .extend([(ground.id, a.id, 7.0), (ground.id, b.id, 11.0)]);
+    }
+    circuit.solve_iteration().unwrap();
+    for (node, expected) in [(junction, 5.0), (a, 6.0), (b, 7.0)] {
+        assert!((circuit.voltage(&node).unwrap() - expected).abs() < 1e-10);
+    }
+}
