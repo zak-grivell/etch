@@ -595,3 +595,77 @@ pub(super) fn svg_port(svg: &str, symbol: &str, name: &str) -> Option<(f64, f64)
         Some((x.parse().ok()?, y.parse().ok()?))
     })
 }
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    fn part(kind: &str, a: u64, b: u64) -> Component {
+        Component {
+            kind: kind.into(),
+            ports: BTreeMap::from([("a".into(), a), ("b".into(), b)]),
+            label: None,
+            value: None,
+            section: None,
+            svg: None,
+            kicad: None,
+        }
+    }
+
+    #[test]
+    fn layers_follow_the_longest_signal_path_and_ignore_rails() {
+        let components = [
+            part("resistor", 0, 1),
+            part("resistor", 1, 2),
+            part("resistor", 8, 3),
+            part("resistor", 3, 4),
+            part("capacitor", 4, 4),
+            part("ground", 5, 5),
+            part("resistor", 9, 5),
+        ];
+        // Ports 2 and 3 are aliases, making their net a three-component rail.
+        let roots = BTreeMap::from([(3, 2)]);
+        assert_eq!(
+            graph_layers(&components.iter().collect::<Vec<_>>(), &roots),
+            [0, 1, 0, 0, 1, 0, 0]
+        );
+        assert_eq!(
+            graph_layers(
+                &components[..4].iter().collect::<Vec<_>>(),
+                &BTreeMap::from([(4, 2)])
+            ),
+            [0, 1, 0, 2]
+        );
+    }
+
+    #[test]
+    #[ignore = "release timing fixture for graph_layers"]
+    fn benchmark_led_array_layers() {
+        for strings in [16, 128, 512] {
+            // Independent strings sharing supply and return rails.
+            let parts: Vec<_> = (0..strings)
+                .flat_map(|i| {
+                    let n = 2 + i * 3;
+                    [
+                        part("resistor", 0, n),
+                        part("led", n, n + 1),
+                        part("led", n + 1, n + 2),
+                        part("led", n + 2, 1),
+                    ]
+                })
+                .collect();
+            let components: Vec<_> = parts.iter().collect();
+            let roots = (0..2 + strings * 3).map(|n| (n, n)).collect();
+            let expected = [0, 1, 2, 3].repeat(strings as usize);
+            let mut samples = [std::time::Duration::ZERO; 21];
+            for sample in &mut samples {
+                let start = std::time::Instant::now();
+                let layers = graph_layers(&components, &roots);
+                *sample = start.elapsed();
+                assert_eq!(layers, expected);
+            }
+            samples.sort_unstable();
+            eprintln!("{} components: median {:?}", components.len(), samples[10]);
+        }
+    }
+}
