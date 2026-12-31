@@ -605,6 +605,16 @@ impl AstTransform for TypeResolver {
                             )],
                         ),
                     },
+                    ValueType::Union(options) => match common_field(options, &inner.field) {
+                        Some(ty) => (ty, vec![]),
+                        None => (
+                            ValueType::Unknown,
+                            vec![Self::error(
+                                &Span::from(meta.end - inner.field.len()..meta.end),
+                                format!("field `{}` must exist on every union member", inner.field),
+                            )],
+                        ),
+                    },
                     ValueType::Unknown => (ValueType::Unknown, vec![]),
                     _ => (
                         ValueType::Unknown,
@@ -921,6 +931,15 @@ impl AstTransform for TypeResolver {
         self.aliases = aliases;
         result
     }
+}
+
+fn common_field(options: &[ValueType], name: &str) -> Option<ValueType> {
+    let fields = options.iter().map(|option| match option {
+        ValueType::Object(fields) => fields.get(name).cloned(),
+        ValueType::Union(nested) => common_field(nested, name),
+        _ => None,
+    });
+    Some(unify(fields.collect::<Option<Vec<_>>>()?))
 }
 
 pub fn type_value(ty: &Type<PartialMetadata>) -> ValueType {
