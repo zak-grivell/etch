@@ -800,3 +800,41 @@ fn routing_cannot_escape_the_board_to_bypass_an_obstacle() {
         .is_none()
     );
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "release timing fixture for a cross-board detour"]
+fn dense_board_detour() {
+    let config = PcbConfig {
+        width: 100.0,
+        height: 100.0,
+        layers: 2,
+        min_trace_width: 0.25,
+        clearance: 0.2,
+    };
+    // Stagger the pads so that the router sees distinct x and y channels.
+    let mut obstacles = Vec::new();
+    for row in -10..=10 {
+        for col in -10..=10 {
+            let x = 4.0 * col as f64 + 0.08 * row as f64;
+            let y = 4.0 * row as f64 + 0.08 * col as f64;
+            obstacles.push(Hitbox {
+                left: x - 0.8,
+                right: x + 0.8,
+                bottom: y - 0.8,
+                top: y + 0.8,
+            });
+        }
+    }
+    let start = Point { x: -45.0, y: 0.0 };
+    let goal = Point { x: 45.0, y: 0.0 };
+    let now = std::time::Instant::now();
+    let path = route_between(start, goal, &obstacles, &config).unwrap();
+    eprintln!("route_between took {:?}", now.elapsed());
+    assert!(path.len() >= 4);
+    assert!(
+        path.windows(2)
+            .all(|pair| segment_clear(pair[0], pair[1], &obstacles))
+    );
+    eprintln!("{:?}", path.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());
+}
