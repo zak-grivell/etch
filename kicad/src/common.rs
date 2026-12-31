@@ -6,34 +6,60 @@ pub(crate) struct Point {
     pub(crate) y: f64,
 }
 pub(crate) fn ensure_links(circuit: &CircuitDesign) -> Result<(), String> {
-    for component in &circuit.components {
-        let link = component.kicad.as_ref().ok_or_else(|| format!(
-            "component kind `{}` has no KiCad link; add kicad: {{ symbol, footprint, pins }} to use_symbol", component.kind
-        ))?;
+    let mut issues = Vec::new();
+    for (index, component) in circuit.components.iter().enumerate() {
+        let mut report = |reason: String| {
+            let label = component
+                .label
+                .as_deref()
+                .map(|name| format!(" `{name}`"))
+                .unwrap_or_default();
+            issues.push(format!(
+                "component #{}{label} ({}): {reason}",
+                index + 1,
+                component.kind
+            ));
+        };
+        let Some(link) = &component.kicad else {
+            report("no KiCad link; add kicad: { symbol, footprint, pins } to use_symbol".into());
+            continue;
+        };
         if !link
             .symbol
             .split_once(':')
             .is_some_and(|(library, name)| !library.is_empty() && !name.is_empty())
         {
-            return Err(format!("invalid KiCad symbol identifier `{}`", link.symbol));
+            report(format!(
+                "invalid KiCad symbol identifier `{}` (expected Library:Symbol)",
+                link.symbol
+            ));
         }
-        let mut numbers = std::collections::BTreeSet::new();
+        let mut numbers = std::collections::BTreeMap::new();
         for port in component.ports.keys() {
-            let number = link.pins.get(port).ok_or_else(|| {
-                format!(
-                    "component `{}` has no KiCad pin mapping for port `{port}`",
-                    component.kind
-                )
-            })?;
-            if number.is_empty() || !numbers.insert(number) {
-                return Err(format!(
-                    "component `{}` has an empty or repeated KiCad pin number",
-                    component.kind
+            let Some(number) = link.pins.get(port) else {
+                report(format!("no KiCad pin mapping for port `{port}`"));
+                continue;
+            };
+            if number.is_empty() {
+                report(format!("empty KiCad pin number for port `{port}`"));
+            } else if let Some(first) = numbers.get(number) {
+                report(format!(
+                    "KiCad pin `{number}` maps to both `{first}` and `{port}`"
                 ));
+            } else {
+                numbers.insert(number, port);
             }
         }
     }
-    Ok(())
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "KiCad link errors ({}):\n  - {}",
+            issues.len(),
+            issues.join("\n  - ")
+        ))
+    }
 }
 
 pub(crate) fn reference_prefix(symbol: &str) -> String {
@@ -122,5 +148,80 @@ mod tests {
                 .contains("pin mapping")
         );
         assert!(crate::pcb(&design).unwrap_err().contains("pin mapping"));
+    }
+
+    #[test]
+    fn both_exporters_report_all_missing_pins_in_one_pass() {
+        let mut design = CircuitDesign::default();
+        design.add_component(Component {
+            kind: "connector".into(),
+            label: Some("J1".into()),
+            value: None,
+            ports: (1..=12).map(|n| (format!("p{n:02}"), n)).collect(),
+            section: None,
+            svg: None,
+            kicad: Some(KicadLink {
+                symbol: "Connector:Conn_01x12".into(),
+                footprint: String::new(),
+                pins: BTreeMap::new(),
+            }),
+        });
+        let report = crate::schematic(&design).unwrap_err();
+        assert_eq!(crate::pcb(&design).unwrap_err(), report);
+        assert_eq!(report.matches("pin mapping").count(), 12, "{report}");
+        for n in 1..=12 {
+            assert!(report.contains(&format!("port `p{n:02}`")));
+        }
+        let connector = &mut design.components[0];
+        connector.kicad.as_mut().unwrap().pins = connector
+            .ports
+            .keys()
+            .enumerate()
+            .map(|(i, port)| (port.clone(), (i + 1).to_string()))
+            .collect();
+        assert_eq!(ensure_links(&design), Ok(()));
+    }
+
+    #[test]
+    fn reports_mixed_link_errors_in_component_and_port_order() {
+        let mut design = CircuitDesign::default();
+        let mut part = Component {
+            kind: "header".into(),
+            label: None,
+            value: None,
+            ports: BTreeMap::new(),
+            section: None,
+            svg: None,
+            kicad: None,
+        };
+        design.add_component(part.clone());
+        part.label = Some("J2".into());
+        part.ports = [("a", 1), ("b", 2), ("c", 3), ("d", 4)]
+            .into_iter()
+            .map(|(port, node)| (port.into(), node))
+            .collect();
+        part.kicad = Some(KicadLink {
+            symbol: "bad".into(),
+            footprint: String::new(),
+            pins: BTreeMap::from([
+                ("a".into(), "1".into()),
+                ("b".into(), String::new()),
+                ("c".into(), "1".into()),
+            ]),
+        });
+        design.add_component(part);
+        let report = ensure_links(&design).unwrap_err();
+        let lines: Vec<_> = report.lines().collect();
+        assert_eq!(lines.len(), 6);
+        assert!(lines[1].contains("component #1 (header): no KiCad link"));
+        assert!(
+            lines[2..]
+                .iter()
+                .all(|line| line.contains("component #2 `J2` (header)"))
+        );
+        assert!(lines[2].contains("invalid KiCad symbol identifier `bad`"));
+        assert!(lines[3].contains("empty KiCad pin number for port `b`"));
+        assert!(lines[4].contains("pin `1` maps to both `a` and `c`"));
+        assert!(lines[5].contains("no KiCad pin mapping for port `d`"));
     }
 }
