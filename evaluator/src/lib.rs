@@ -792,6 +792,38 @@ impl Evaluator {
                 a.connect(&b)?;
                 Ok(Value::Node(a))
             }
+            (BinaryOperator::Wire, Value::Array(left), Value::Array(right)) => {
+                if left.len() != right.len() {
+                    return Err(self.error(
+                        span,
+                        format!(
+                            "bus width mismatch: left has {} lanes, right has {}",
+                            left.len(),
+                            right.len()
+                        ),
+                    ));
+                }
+                // Check every endpoint before committing even the first connection.
+                let mut pairs = Vec::with_capacity(left.len());
+                for (i, (a, b)) in left.iter().zip(&right).enumerate() {
+                    let (Value::Node(a), Value::Node(b)) = (a, b) else {
+                        return Err(
+                            self.error(span, format!("bus lane at index {i} requires two nodes"))
+                        );
+                    };
+                    self.circuit.voltage(a)?;
+                    self.circuit.voltage(b)?;
+                    pairs.push((a.id(), b.id()));
+                }
+                for (a, b) in pairs {
+                    self.circuit.connect(a, b);
+                }
+                Ok(Value::Array(left))
+            }
+            (BinaryOperator::Wire, _, _) => Err(self.error(
+                span,
+                "wiring requires two nodes or two flat arrays of nodes",
+            )),
             _ => Err(self.error(span, "invalid binary operation at runtime")),
         }
     }

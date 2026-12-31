@@ -445,6 +445,7 @@ impl AstTransform for TypeResolver {
         self.transform_expression(*inner.lhs)
             .zip(self.transform_expression(*inner.rhs))
             .flat_map(|(lhs, rhs)| {
+                let mut errors = Vec::new();
                 let ty = match inner.op {
                     BinaryOperator::Equal if compatible(&lhs.meta.ty, &rhs.meta.ty) => {
                         ValueType::Boolean
@@ -496,11 +497,11 @@ impl AstTransform for TypeResolver {
                             _ => unreachable!(),
                         }
                     }
-                    BinaryOperator::Wire
-                        if compatible(&ValueType::Node, &lhs.meta.ty)
-                            && compatible(&ValueType::Node, &rhs.meta.ty) =>
-                    {
-                        ValueType::Node
+                    BinaryOperator::Wire => {
+                        wire_type(&lhs.meta.ty, &rhs.meta.ty).unwrap_or_else(|message| {
+                            errors.push(Self::error(&meta, message));
+                            ValueType::Unknown
+                        })
                     }
                     BinaryOperator::Union => match (&lhs.meta.ty, &rhs.meta.ty) {
                         (ValueType::Object(left), ValueType::Object(right)) => {
@@ -512,14 +513,13 @@ impl AstTransform for TypeResolver {
                     },
                     _ => ValueType::Unknown,
                 };
-                let errors = if ty == ValueType::Unknown
+                if errors.is_empty()
+                    && ty == ValueType::Unknown
                     && lhs.meta.ty != ValueType::Unknown
                     && rhs.meta.ty != ValueType::Unknown
                 {
-                    vec![Self::error(&meta, "invalid operands for binary operator")]
-                } else {
-                    vec![]
-                };
+                    errors.push(Self::error(&meta, "invalid operands for binary operator"));
+                }
                 Results::with_errors(
                     AstNode {
                         inner: BinaryOperation {
@@ -950,5 +950,37 @@ pub fn type_value(ty: &Type<PartialMetadata>) -> ValueType {
         },
         Type::Union(v) => ValueType::Union(v.options.iter().map(|v| v.meta.ty.clone()).collect()),
         Type::Tuple(v) => ValueType::Tuple(v.types.iter().map(|v| v.meta.ty.clone()).collect()),
+    }
+}
+
+fn wire_type(left: &ValueType, right: &ValueType) -> Result<ValueType, String> {
+    use ValueType::{Array, Node, Tuple};
+    if compatible(&Node, left) && compatible(&Node, right) {
+        return Ok(Node);
+    }
+    let bus = Array(Box::new(Node));
+    for (side, ty) in [("left", left), ("right", right)] {
+        if !compatible(&bus, ty) {
+            if let Tuple(items) = ty
+                && let Some(i) = items.iter().position(|item| !compatible(&Node, item))
+            {
+                return Err(format!("{side} bus element at index {i} must be a node"));
+            }
+            return Err("wiring requires two nodes or two flat arrays of nodes".into());
+        }
+    }
+    if let (Tuple(a), Tuple(b)) = (left, right)
+        && a.len() != b.len()
+    {
+        return Err(format!(
+            "bus width mismatch: left has {} lanes, right has {}",
+            a.len(),
+            b.len()
+        ));
+    }
+    // A literal on either side determines the width of a successful connection.
+    match (left, right) {
+        (Tuple(items), _) | (_, Tuple(items)) => Ok(Tuple(vec![Node; items.len()])),
+        _ => Ok(bus),
     }
 }
