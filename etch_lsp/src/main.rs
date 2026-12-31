@@ -438,3 +438,24 @@ mod ordering_tests {
         assert!(!documents.read().await.contains_key(&uri));
     }
 }
+
+#[test]
+#[ignore = "release benchmark for full semantic token generation"]
+fn benchmark_semantic_tokens() {
+    use std::{hint::black_box, time::Instant};
+
+    for n in [32, 128, 512] {
+        let source: String = (0..n)
+            .map(|i| format!("let r{i} = Resistor(resistance: 10000);\nr{i}.b <- ground;\n"))
+            .collect();
+        let count = semantic_tokens(&source).len();
+        let mut samples = [std::time::Duration::ZERO; 21];
+        for sample in &mut samples {
+            let start = Instant::now();
+            black_box(semantic_tokens(black_box(&source)));
+            *sample = start.elapsed();
+        }
+        samples.sort_unstable();
+        println!("{n} resistors, {count} tokens, median {:?}", samples[10]);
+    }
+}
