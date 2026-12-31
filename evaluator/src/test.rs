@@ -191,6 +191,25 @@ fn connects_nodes() {
 }
 
 #[test]
+fn an_invalid_last_lane_leaves_the_first_unconnected() {
+    let evaluator = crate::Evaluator::default();
+    let first = evaluator.circuit.node();
+    let left = Value::Array(vec![
+        Value::Node(first.clone()),
+        Value::Node(evaluator.circuit.node()),
+    ]);
+    let right = Value::Array(vec![
+        Value::Node(evaluator.circuit.node()),
+        Value::Number(1.0),
+    ]);
+    let error = evaluator
+        .binary(ast::BinaryOperator::Wire, left, right, ast::Span::default())
+        .unwrap_err();
+    assert!(error.message.contains("index 1"));
+    assert!(first.connections().unwrap().is_empty());
+}
+
+#[test]
 fn evaluates_recursive_lambdas() {
     assert_eq!(
         run(

@@ -45,6 +45,22 @@ test(name: "equal resistors divide voltage in half", body: () -> {
 render(component: { input: upper.a, output: upper.b, ground: lower.b })
 ```
 
+## Wiring buses
+
+Use `<-` on two flat node arrays to connect corresponding lanes in order.
+For example, this connects `tx0` to `rx0` and `tx1` to `rx1`.
+
+```etch
+let [tx0, tx1] = [@, @];
+let [rx0, rx1] = [@, @];
+let outputs = [tx0, tx1];
+let inputs = [rx0, rx1];
+outputs <- inputs;
+```
+
+Both buses must have the same width. Etch checks known widths during
+`check` and validates all lanes before wiring at runtime. The expression
+returns the left bus. Repeating a node explicitly ties those lanes together.
 
 ## CLI
 
