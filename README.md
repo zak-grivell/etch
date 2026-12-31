@@ -141,6 +141,15 @@ against tuples or element-by-element against array types. Optional types accept
 the inner type or a no-value result. Scalars remain accepted by numeric unit
 parameters for compatibility with existing component constructors.
 
+`len(values: pins)` counts the top-level elements of an array, including
+repeated nodes. An empty array has length zero. To check a bus before wiring it,
+pass the array directly to an assertion.
+
+```etch
+let pins = [@, @, @, @];
+assert(condition: len(values: pins) == 4, message: "Expected four data pins")
+```
+
 Strings support `\"`, `\\`, `\n`, `\r`, `\t`, and `\0`. Unknown escapes are errors.
 
 Simulation solves each linearized circuit with pivoting and checks voltage

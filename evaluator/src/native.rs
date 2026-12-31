@@ -39,6 +39,13 @@ impl Evaluator {
         };
 
         match function.kind {
+            NativeFunctionKind::Len => {
+                let Some(Value::Array(values)) = args.remove("values") else {
+                    return Err(self.error(span, "len argument `values` must be an array"));
+                };
+                self.ensure_no_args(&args, span)?;
+                Ok(Value::Number(values.len() as f64))
+            }
             NativeFunctionKind::Render => {
                 let component = args
                     .remove("component")

@@ -16,6 +16,21 @@ pub struct Symbol {
     pub name: String,
 }
 
+impl Symbol {
+    /// The built-in symbol, distinct from user bindings with the same name.
+    pub fn array_length() -> Self {
+        let name = "len";
+        let id = SymbolResolver::builtin_names()
+            .iter()
+            .position(|&n| n == name)
+            .unwrap();
+        Self {
+            id: id as u32,
+            name: name.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SymbolNode;
 
@@ -43,8 +58,8 @@ impl Default for SymbolResolver {
 }
 
 impl SymbolResolver {
-    pub fn new() -> Self {
-        let builtin_names = [
+    fn builtin_names() -> &'static [&'static str] {
+        &[
             "hook",
             "sim",
             "use_node",
@@ -68,9 +83,15 @@ impl SymbolResolver {
             "pcb_config",
             "ground",
             "render",
-        ];
+            "len",
+        ]
+    }
+
+    pub fn new() -> Self {
+        let builtin_names = Self::builtin_names();
         let builtins = builtin_names
-            .into_iter()
+            .iter()
+            .copied()
             .enumerate()
             .map(|(id, name)| {
                 (

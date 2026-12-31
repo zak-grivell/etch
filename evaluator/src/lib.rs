@@ -216,6 +216,13 @@ impl Evaluator {
                 circuit: circuit.downgrade(),
             }),
         );
+        scope.set(
+            Symbol::array_length(),
+            Value::NativeFunction(NativeFunction {
+                kind: NativeFunctionKind::Len,
+                circuit: circuit.downgrade(),
+            }),
+        );
         let sim = [
             ("voltage", NativeFunctionKind::Voltage),
             ("conductance", NativeFunctionKind::Conductance),

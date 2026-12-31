@@ -251,6 +251,11 @@ fn kind_index(kind: HighlightKind) -> u32 {
 fn completions(source: &str) -> Vec<CompletionItem> {
     let mut items = BTreeMap::new();
     for (label, kind, detail) in [
+        (
+            "len",
+            CompletionItemKind::FUNCTION,
+            "len(values: array) -> Number",
+        ),
         ("let", CompletionItemKind::KEYWORD, "Define a value"),
         ("type", CompletionItemKind::KEYWORD, "Define a type"),
         ("return", CompletionItemKind::KEYWORD, "Return from a block"),
@@ -374,6 +379,11 @@ mod tests {
     #[test]
     fn completes_builtins_and_document_symbols() {
         let items = completions("type Voltage = Number; let supply = 5V");
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label == "len" && item.kind == Some(CompletionItemKind::FUNCTION))
+        );
         assert!(items.iter().any(|item| item.label == "match"));
         assert!(items.iter().any(|item| item.label == "Voltage"));
         assert!(items.iter().any(|item| item.label == "supply"));

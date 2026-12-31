@@ -60,7 +60,15 @@ pub struct TypeResolver {
 
 impl TypeResolver {
     pub fn with_imports(imports: BTreeMap<String, ValueType>) -> Self {
+        let length = ValueType::Lambda {
+            params: BTreeMap::from([(
+                "values".into(),
+                ValueType::Array(Box::new(ValueType::Unknown)),
+            )]),
+            rtn: Box::new(ValueType::Number(None)),
+        };
         Self {
+            types: BTreeMap::from([(Symbol::array_length(), length)]),
             imports,
             ..Self::default()
         }
