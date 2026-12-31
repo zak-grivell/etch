@@ -281,6 +281,9 @@ fn route_between(
     };
     let start_index = index_of(start)?;
     let goal_index = index_of(goal)?;
+    // Only obstacles whose open interior crosses a grid line can block its edges.
+    let rows = blocked_intervals(&ys, obstacles, |o| (o.bottom, o.top, o.left, o.right));
+    let columns = blocked_intervals(&xs, obstacles, |o| (o.left, o.right, o.bottom, o.top));
     let mut distance = vec![i64::MAX; xs.len() * ys.len()];
     let mut previous = vec![None; distance.len()];
     let mut queue = BinaryHeap::new();
@@ -310,15 +313,24 @@ fn route_between(
                 x: xs[next % xs.len()],
                 y: ys[next / xs.len()],
             };
-            if !segment_clear(from, to, obstacles) {
+            let next_cost = cost + (manhattan(from, to) * 1000.0).round() as i64;
+            if next_cost >= distance[next] {
                 continue;
             }
-            let next_cost = cost + (manhattan(from, to) * 1000.0).round() as i64;
-            if next_cost < distance[next] {
-                distance[next] = next_cost;
-                previous[next] = Some(node);
-                queue.push((Reverse(next_cost), next));
+            let (intervals, a, b) = if next / xs.len() == yi {
+                (&rows[yi], from.x, to.x)
+            } else {
+                (&columns[xi], from.y, to.y)
+            };
+            if intervals
+                .iter()
+                .any(|&(lo, hi)| a.max(b) > lo && a.min(b) < hi)
+            {
+                continue;
             }
+            distance[next] = next_cost;
+            previous[next] = Some(node);
+            queue.push((Reverse(next_cost), next));
         }
     }
     if distance[goal_index] == i64::MAX {
@@ -338,6 +350,23 @@ fn route_between(
             })
             .collect(),
     ))
+}
+
+fn blocked_intervals(
+    lines: &[f64],
+    obstacles: &[Hitbox],
+    project: impl Fn(&Hitbox) -> (f64, f64, f64, f64),
+) -> Vec<Vec<(f64, f64)>> {
+    let mut blocked = vec![Vec::new(); lines.len()];
+    for obstacle in obstacles {
+        let (low, high, start, end) = project(obstacle);
+        let first = lines.partition_point(|&v| v <= low);
+        let last = lines.partition_point(|&v| v < high);
+        for intervals in &mut blocked[first..last.max(first)] {
+            intervals.push((start, end));
+        }
+    }
+    blocked
 }
 
 fn segment_clear(a: Point, b: Point, obstacles: &[Hitbox]) -> bool {
@@ -837,4 +866,35 @@ fn dense_board_detour() {
             .all(|pair| segment_clear(pair[0], pair[1], &obstacles))
     );
     eprintln!("{:?}", path.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());
+}
+
+#[cfg(test)]
+#[test]
+fn grid_line_index_excludes_tangent_obstacles() {
+    let obstacles = [
+        Hitbox {
+            left: -2.0,
+            right: 1.0,
+            bottom: -1.0,
+            top: 2.0,
+        },
+        Hitbox {
+            left: 0.0,
+            right: 3.0,
+            bottom: 0.0,
+            top: 3.0,
+        },
+    ];
+    let lines = [-1.0, 0.0, 1.0, 2.0, 3.0];
+    let rows = blocked_intervals(&lines, &obstacles, |o| (o.bottom, o.top, o.left, o.right));
+    assert_eq!(
+        rows,
+        [
+            vec![],
+            vec![(-2.0, 1.0)],
+            vec![(-2.0, 1.0), (0.0, 3.0)],
+            vec![(0.0, 3.0)],
+            vec![],
+        ]
+    );
 }
