@@ -70,7 +70,7 @@ pub fn pcb(circuit: &CircuitDesign) -> Result<String, String> {
     for (root, id) in &net_ids {
         writeln!(out, "  (net {id} \"{}\")", esc(names.get(root).unwrap())).unwrap();
     }
-    let references = references(circuit)?;
+    let references = references(circuit, &mut crate::symbol_library::Libraries::default())?;
     let map = |point: pcb::Point| Point {
         x: 100.0 + config.width / 2.0 + point.x,
         y: 100.0 + config.height / 2.0 - point.y,

@@ -35,10 +35,11 @@ pub fn schematic(circuit: &CircuitDesign) -> Result<String, String> {
             (component, base)
         });
     }
+    let mut cache = symbol_library::Libraries::default();
     let mut loaded_symbols = BTreeMap::new();
     for (library, (component, base)) in &libraries {
         let link = component.kicad.as_ref().unwrap();
-        if let Some(symbol) = symbol_library::load(library)? {
+        if let Some(symbol) = cache.load(library)? {
             out.push_str("    ");
             out.push_str(&symbol.definition.replace('\n', "\n    "));
             out.push('\n');
@@ -88,7 +89,7 @@ pub fn schematic(circuit: &CircuitDesign) -> Result<String, String> {
         }
     }
     let positions = place_symbols(circuit, &loaded_symbols, &layout);
-    let references = references(circuit)?;
+    let references = references(circuit, &mut cache)?;
     let mut net_points = BTreeMap::<u64, Vec<NetPoint>>::new();
     for (index, component) in circuit.components.iter().enumerate() {
         let link = component.kicad.as_ref().unwrap();
