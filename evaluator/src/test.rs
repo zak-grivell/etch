@@ -827,6 +827,66 @@ fn foreign_circuit_nodes_are_rejected() {
     assert!(first.connections().unwrap().is_empty());
 }
 #[test]
+fn reports_all_floating_islands_in_one_simulation() {
+    let mut source = String::from("from \"std/passive.etch\" import { Resistor };\n");
+    for i in 0..12 {
+        source.push_str(&format!(
+            "let r{i} = Resistor(resistance: 1000); net(label: \"sense{i}\", node: r{i}.a);\n"
+        ));
+    }
+    source.push_str(
+        "let ok = Resistor(resistance: 1000); ok.b <- ground; net(label: \"safe\", node: ok.a)",
+    );
+    let circuit = evaluate(&Sources::single(&source)).unwrap().circuit;
+    let before = circuit.node_voltages();
+    let message = circuit.simulate(1, 0.001).unwrap_err().message;
+    assert_eq!(message.matches("  island ").count(), 12, "{message}");
+    for i in 0..12 {
+        let line = message
+            .lines()
+            .find(|line| line.contains(&format!("\"sense{i}\"")))
+            .unwrap();
+        assert!(line.contains("resistor.a") && line.contains("resistor.b"));
+        assert_eq!(line.matches("node ").count(), 2);
+    }
+    assert!(!message.contains("safe"));
+    assert_eq!(circuit.node_voltages(), before);
+    assert_eq!(circuit.time(), 0.0);
+}
+
+#[test]
+fn neither_current_nor_zero_conductance_provides_a_reference() {
+    let circuit = crate::Circuit::default();
+    let a = circuit.node().id;
+    let b = circuit.node().id;
+    let driven = circuit.node().id;
+    {
+        let mut state = circuit.inner.borrow_mut();
+        state.voltage_drives.push((driven, 1.0, 1.0));
+        state.currents.extend([(a, b, 1.0), (b, driven, 1.0)]);
+        state.conductances.push((a, driven, 0.0));
+    }
+    let message = circuit.solve_iteration().unwrap_err().message;
+    assert_eq!(message.matches("  island ").count(), 2);
+    assert!(!message.contains(&format!("node {driven}")));
+}
+
+#[test]
+fn weak_reference_is_ill_conditioned_but_not_floating() {
+    let circuit = crate::Circuit::default();
+    let a = circuit.node().id;
+    let b = circuit.node().id;
+    {
+        let mut state = circuit.inner.borrow_mut();
+        state.voltage_drives.push((a, 1.0, 1e-15));
+        state.conductances.push((a, b, 1.0));
+    }
+    let message = circuit.solve_iteration().unwrap_err().message;
+    assert!(message.contains("ill-conditioned"));
+    assert!(!message.contains("floating"));
+}
+
+#[test]
 fn failed_simulation_rolls_back_and_floating_circuits_fail() {
     for source in [
         "let make = () -> { let a = use_node(); let b = use_node(); use_equation(equation: () -> conductance(between: [a,b], value: 1)) }; make()",
