@@ -62,7 +62,10 @@ pub(crate) fn esc(value: &str) -> String {
         .replace('\n', " ")
 }
 
-pub(crate) fn references(circuit: &CircuitDesign) -> Result<Vec<String>, String> {
+pub(crate) fn references(
+    circuit: &CircuitDesign,
+    libraries: &mut crate::symbol_library::Libraries,
+) -> Result<Vec<String>, String> {
     let mut counts = std::collections::BTreeMap::new();
     let mut prefixes = std::collections::BTreeMap::new();
     circuit
@@ -71,7 +74,7 @@ pub(crate) fn references(circuit: &CircuitDesign) -> Result<Vec<String>, String>
         .map(|component| {
             let library = component.kicad.as_ref().map_or("", |link| &link.symbol);
             if !prefixes.contains_key(library) {
-                let prefix = if let Some(symbol) = crate::symbol_library::load(library)? {
+                let prefix = if let Some(symbol) = libraries.load(library)? {
                     let definition = circuit_ir::sexpr::SExpr::parse(&symbol.definition)?;
                     definition
                         .items()

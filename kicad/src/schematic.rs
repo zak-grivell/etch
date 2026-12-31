@@ -35,10 +35,11 @@ pub fn schematic(circuit: &CircuitDesign) -> Result<String, String> {
             (component, base)
         });
     }
+    let mut cache = symbol_library::Libraries::default();
     let mut loaded_symbols = BTreeMap::new();
     for (library, (component, base)) in &libraries {
         let link = component.kicad.as_ref().unwrap();
-        if let Some(symbol) = symbol_library::load(library)? {
+        if let Some(symbol) = cache.load(library)? {
             out.push_str("    ");
             out.push_str(&symbol.definition.replace('\n', "\n    "));
             out.push('\n');
@@ -88,7 +89,7 @@ pub fn schematic(circuit: &CircuitDesign) -> Result<String, String> {
         }
     }
     let positions = place_symbols(circuit, &loaded_symbols, &layout);
-    let references = references(circuit)?;
+    let references = references(circuit, &mut cache)?;
     let mut net_points = BTreeMap::<u64, Vec<NetPoint>>::new();
     for (index, component) in circuit.components.iter().enumerate() {
         let link = component.kicad.as_ref().unwrap();
@@ -417,4 +418,80 @@ fn instance_property(out: &mut String, name: &str, value: &str, x: f64, y: f64, 
 
 fn pin_y(index: usize, count: usize) -> f64 {
     (index as f64 - count.saturating_sub(1) as f64 / 2.0) * 2.54
+}
+
+#[test]
+#[ignore = "release benchmark requiring the standard KiCad Device library"]
+fn benchmark_device_export() {
+    use circuit_ir::KicadLink;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::time::Instant;
+
+    let mut circuit = CircuitDesign::default();
+    for (index, kind) in [
+        "Antenna",
+        "C",
+        "C_Polarized",
+        "C_Variable",
+        "Crystal",
+        "D",
+        "D_Bridge_-A+A",
+        "D_Schottky",
+        "D_TVS",
+        "D_Zener",
+        "L_Ferrite",
+        "Filter_EMI_CommonMode",
+        "Fuse",
+        "Thermistor_PTC",
+        "GDT_3Pin",
+        "L",
+        "LED",
+        "LED_RGB",
+        "Lamp",
+        "Microphone",
+        "Q_NJFET_GDS",
+        "D_Filled",
+        "Q_PJFET_GDS",
+        "LED_Filled",
+        "R",
+        "R_Network04",
+        "R_Potentiometer",
+        "R_Shunt",
+        "R_Variable",
+        "Speaker",
+        "Thermistor_NTC",
+        "Varistor",
+    ]
+    .iter()
+    .enumerate()
+    {
+        circuit.add_component(Component {
+            kind: kind.to_string(),
+            label: None,
+            value: None,
+            ports: BTreeMap::from([("a".into(), index as u64)]),
+            section: None,
+            svg: None,
+            kicad: Some(KicadLink {
+                symbol: format!("Device:{kind}"),
+                footprint: String::new(),
+                pins: BTreeMap::from([("a".into(), "1".into())]),
+            }),
+        });
+    }
+    let mut samples = Vec::new();
+    for _ in 0..7 {
+        let start = Instant::now();
+        let output = schematic(&circuit).unwrap();
+        samples.push(start.elapsed());
+        assert_eq!(
+            output.matches("Etch linked component").count(),
+            circuit.components.len()
+        );
+        let mut hash = DefaultHasher::new();
+        output.hash(&mut hash);
+        eprintln!("{} bytes, hash {:x}", output.len(), hash.finish());
+    }
+    samples.sort_unstable();
+    eprintln!("median {:?}, samples {samples:?}", samples[3]);
 }

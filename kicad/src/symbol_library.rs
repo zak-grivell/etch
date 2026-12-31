@@ -14,36 +14,101 @@ pub(crate) struct LibrarySymbol {
     pub(crate) pins: BTreeMap<String, Pin>,
 }
 
-pub(crate) fn load(library_id: &str) -> Result<Option<LibrarySymbol>, String> {
-    let Some((library, symbol)) = library_id.split_once(':') else {
-        return Err(format!("invalid KiCad symbol library ID `{library_id}`"));
-    };
-    let Some(path) = symbol_directories()
-        .into_iter()
-        .map(|directory| directory.join(format!("{library}.kicad_sym")))
-        .find(|path| path.is_file())
-    else {
-        return Ok(None);
-    };
-    let source = fs::read_to_string(&path).map_err(|error| {
-        format!(
-            "could not read KiCad symbol library {}: {error}",
-            path.display()
-        )
-    })?;
-    let Some(mut definition) = resolve_definition(&source, symbol, &mut Vec::new())? else {
-        return Err(format!(
-            "KiCad symbol `{library_id}` was not found in {}",
-            path.display()
-        ));
-    };
-    let original_name = opening_name(&definition).unwrap().to_owned();
-    definition = rename_definition(&definition, &original_name, library_id);
-    let pins = unit_one_pins(&definition)?;
-    if pins.is_empty() {
-        return Err(format!("KiCad symbol `{library_id}` has no pins"));
+// Keep one consistent snapshot of each library for the duration of an export.
+#[derive(Default)]
+pub(crate) struct Libraries(BTreeMap<String, Option<Library>>);
+
+struct Library {
+    path: PathBuf,
+    source: String,
+    definitions: BTreeMap<String, std::ops::Range<usize>>,
+}
+
+impl Libraries {
+    pub(crate) fn load(&mut self, library_id: &str) -> Result<Option<LibrarySymbol>, String> {
+        let Some((library, symbol)) = library_id.split_once(':') else {
+            return Err(format!("invalid KiCad symbol library ID `{library_id}`"));
+        };
+        let entry = match self.0.entry(library.to_owned()) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(Library::read(library)?)
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+        };
+        let Some(lib) = entry else { return Ok(None) };
+        let Some(mut definition) = resolve_definition(lib, symbol, &mut Vec::new())? else {
+            return Err(format!(
+                "KiCad symbol `{library_id}` was not found in {}",
+                lib.path.display()
+            ));
+        };
+        let original_name = opening_name(&definition).unwrap().to_owned();
+        definition = rename_definition(&definition, &original_name, library_id);
+        let pins = unit_one_pins(&definition)?;
+        if pins.is_empty() {
+            return Err(format!("KiCad symbol `{library_id}` has no pins"));
+        }
+        Ok(Some(LibrarySymbol { definition, pins }))
     }
-    Ok(Some(LibrarySymbol { definition, pins }))
+}
+
+impl Library {
+    fn read(library: &str) -> Result<Option<Self>, String> {
+        let Some(path) = symbol_directories()
+            .into_iter()
+            .map(|directory| directory.join(format!("{library}.kicad_sym")))
+            .find(|path| path.is_file())
+        else {
+            return Ok(None);
+        };
+        let source = fs::read_to_string(&path).map_err(|error| {
+            format!(
+                "could not read KiCad symbol library {}: {error}",
+                path.display()
+            )
+        })?;
+        Ok(Some(Self::index(path, source)))
+    }
+
+    fn index(path: PathBuf, source: String) -> Self {
+        let mut definitions = BTreeMap::new();
+        let mut start = 0;
+        let mut depth = 0;
+        let mut quoted = false;
+        let mut escaped = false;
+        for (offset, character) in source.char_indices() {
+            if quoted {
+                if escaped {
+                    escaped = false;
+                } else if character == '\\' {
+                    escaped = true;
+                } else if character == '"' {
+                    quoted = false;
+                }
+            } else if character == '"' {
+                quoted = true;
+            } else if character == '(' {
+                if depth == 1 {
+                    start = offset;
+                }
+                depth += 1;
+            } else if character == ')' {
+                depth -= 1;
+                if depth == 1
+                    && let Some(name) = opening_name(&source[start..=offset])
+                {
+                    definitions
+                        .entry(name.to_owned())
+                        .or_insert(start..offset + 1);
+                }
+            }
+        }
+        Self {
+            path,
+            source,
+            definitions,
+        }
+    }
 }
 
 fn unit_one_pins(definition: &str) -> Result<BTreeMap<String, Pin>, String> {
@@ -96,7 +161,7 @@ fn symbol_directories() -> Vec<PathBuf> {
 }
 
 fn resolve_definition(
-    source: &str,
+    library: &Library,
     name: &str,
     resolving: &mut Vec<String>,
 ) -> Result<Option<String>, String> {
@@ -105,20 +170,21 @@ fn resolve_definition(
             "cyclic KiCad symbol inheritance involving `{name}`"
         ));
     }
-    let Some(definition) = find_definition(source, name) else {
+    let Some(range) = library.definitions.get(name) else {
         return Ok(None);
     };
-    let Some(base) = field_string(&definition, "extends") else {
-        return Ok(Some(definition));
+    let definition = &library.source[range.clone()];
+    let Some(base) = field_string(definition, "extends") else {
+        return Ok(Some(definition.to_owned()));
     };
     resolving.push(name.to_owned());
-    let resolved = resolve_definition(source, &base, resolving)?;
+    let resolved = resolve_definition(library, &base, resolving)?;
     resolving.pop();
     resolved
         .map(|base_definition| {
             merge_inherited(
                 &rename_definition(&base_definition, &base, name),
-                &definition,
+                definition,
             )
         })
         .transpose()?
@@ -140,38 +206,6 @@ fn merge_inherited(base: &str, child: &str) -> Result<String, String> {
         base.items_mut().push(field.clone());
     }
     Ok(base.to_string())
-}
-
-fn find_definition(source: &str, name: &str) -> Option<String> {
-    let needle = format!("(symbol \"{name}\"");
-    let start = source
-        .match_indices(&needle)
-        .find_map(|(start, _)| (expression_depth(&source[..start]) == 1).then_some(start))?;
-    balanced_expression(source, start).map(str::to_owned)
-}
-
-fn expression_depth(source: &str) -> isize {
-    let mut depth = 0;
-    let mut quoted = false;
-    let mut escaped = false;
-    for character in source.chars() {
-        if quoted {
-            if escaped {
-                escaped = false;
-            } else if character == '\\' {
-                escaped = true;
-            } else if character == '"' {
-                quoted = false;
-            }
-        } else if character == '"' {
-            quoted = true;
-        } else if character == '(' {
-            depth += 1;
-        } else if character == ')' {
-            depth -= 1;
-        }
-    }
-    depth
 }
 
 fn balanced_expression(source: &str, start: usize) -> Option<&str> {
@@ -259,7 +293,8 @@ mod tests {
             (symbol "Base_1_1"
               (pin passive line (at -5.08 2.54 0) (number "1"))))
           (symbol "Part" (extends "Base")))"#;
-        let definition = resolve_definition(source, "Part", &mut Vec::new())
+        let library = Library::index(PathBuf::new(), source.into());
+        let definition = resolve_definition(&library, "Part", &mut Vec::new())
             .unwrap()
             .unwrap();
         let definition = rename_definition(&definition, "Part", "Library:Part");
@@ -280,7 +315,8 @@ mod followup_tests {
             (symbol "Base" (property "Reference" "U") (property "Value" "Base") (property "Footprint" "Old:Part")
                 (symbol "Base_1_1" (pin passive line (at 1 2 0) (number "1"))))
             (symbol "Child" (extends "Base") (property "Value" "Child") (property "Footprint" "New:Part")))"#;
-        let definition = resolve_definition(source, "Child", &mut Vec::new())
+        let library = Library::index(PathBuf::new(), source.into());
+        let definition = resolve_definition(&library, "Child", &mut Vec::new())
             .unwrap()
             .unwrap();
         assert!(definition.contains(r#"(property "Reference" "U")"#));
@@ -296,5 +332,47 @@ mod followup_tests {
           (symbol "Dual_1_2" (pin passive line (at 3 0 0) (number "3"))))"#;
         let pins = unit_one_pins(source).unwrap();
         assert_eq!(pins.keys().cloned().collect::<Vec<_>>(), vec!["1", "8"]);
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    #[test]
+    fn indexes_only_complete_top_level_symbols_and_keeps_first_definition() {
+        let source = r#"(kicad_symbol_lib
+            (symbol "α" (property "Value" "quoted \" ) (") (symbol "Part"))
+            (symbol "Part" (property "Value" "first"))
+            (symbol "Part" (property "Value" "second"))
+            (symbol "Unfinished""#;
+        let library = Library::index(PathBuf::new(), source.into());
+        assert_eq!(library.definitions.len(), 2);
+        assert_eq!(
+            resolve_definition(&library, "Part", &mut Vec::new())
+                .unwrap()
+                .unwrap(),
+            r#"(symbol "Part" (property "Value" "first"))"#
+        );
+        assert!(library.definitions.contains_key("α"));
+    }
+
+    #[test]
+    fn reports_missing_bases_and_cycles() {
+        let source = r#"(kicad_symbol_lib
+            (symbol "A" (extends "B"))
+            (symbol "B" (extends "A"))
+            (symbol "C" (extends "Unknown")))"#;
+        let library = Library::index(PathBuf::new(), source.into());
+        assert!(
+            resolve_definition(&library, "A", &mut Vec::new())
+                .unwrap_err()
+                .contains("cyclic")
+        );
+        assert!(
+            resolve_definition(&library, "C", &mut Vec::new())
+                .unwrap_err()
+                .contains("Unknown")
+        );
     }
 }
